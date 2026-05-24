@@ -1,8 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "PowerShell(Get-ChildItem -Path \"c:\\\\Users\\\\23361\\\\Desktop\\\\coding\\\\weather_ai_agent\" -Exclude \"weather_agent_env\" -Recurse -File | Where-Object { $_.Extension -eq \".py\" -or $_.Extension -eq \".txt\" -or $_.Extension -eq \".json\" -or $_.Extension -eq \".env\" -or $_.Extension -eq \".cfg\" -or $_.Extension -eq \".toml\" } | Select-Object FullName)",
-      "Bash(weather_agent_env\\\\Scripts\\\\python.exe test_fix.py)"
-    ]
-  }
-}
