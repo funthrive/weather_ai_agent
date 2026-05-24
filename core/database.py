@@ -94,42 +94,6 @@ def save_advice_record(weather_record_id, advice_text, update_type='forced'):
     except Exception as e:
         print(f"[数据库] 保存建议记录失败: {e}")
 
-# 获取指定位置的最新天气记录
-def get_last_weather_record(lat, lon):
-    """
-    获取指定位置的最新天气记录
-    :param lat: 纬度
-    :param lon: 经度
-    :return: 天气记录字典，如果没有记录返回None
-    """
-    try:
-        conn = sqlite3.connect('weather_ai.db')
-        cursor = conn.cursor()
-        cursor.execute('''
-        SELECT id, timestamp, weather_data, alerts, source
-        FROM weather_records
-        WHERE latitude = ? AND longitude = ?
-        ORDER BY timestamp DESC
-        LIMIT 1
-        ''', (lat, lon))
-        record = cursor.fetchone()
-        conn.close()
-        if record:
-            return {
-                'id': record[0],
-                'timestamp': record[1],
-                'weather_data': json.loads(record[2]),
-                'alerts': json.loads(record[3]),
-                'source': record[4]
-            }
-        else:
-            return None
-    except Exception as e:
-        print(f"[数据库] 查询最新天气记录失败: {e}")
-        return None
-
-# 获取指定位置的最新建议记录
-
 def get_last_weather_record(lat, lon, exclude_id=None):
     """
     获取指定位置的最新天气记录（可选排除某条记录）
@@ -263,40 +227,3 @@ def get_advice_history(lat, lon, limit=10):
         print(f"[数据库] 查询建议历史记录失败: {e}")
         return []
 
-# 获取指定位置最近一段时间内的天气记录
-def get_recent_weather_records(lat, lon, hours=24):
-    """
-    获取指定位置最近一段时间内的天气记录
-    :param lat: 纬度
-    :param lon: 经度
-    :param hours: 时间范围（小时）
-    :return: 天气记录列表
-    """
-    try:
-        conn = sqlite3.connect('weather_ai.db')
-        cursor = conn.cursor()
-        cursor.execute('''
-        SELECT id, timestamp, weather_data, alerts, source
-        FROM weather_records
-        WHERE latitude = ? AND longitude = ? 
-        AND timestamp >= datetime('now', ?)
-        ORDER BY timestamp DESC
-        ''', (lat, lon, f'-{hours} hours'))
-        records = cursor.fetchall()
-        conn.close()
-        recent_records = []
-        for record in records:
-            recent_records.append({
-                'id': record[0],
-                'timestamp': record[1],
-                'weather_data': json.loads(record[2]),
-                'alerts': json.loads(record[3]),
-                'source': record[4]
-            })
-        return recent_records
-    except Exception as e:
-        print(f"[数据库] 查询最近天气记录失败: {e}")
-        return []
-
-# 初始化数据库（应用启动时自动执行）
-init_db()
