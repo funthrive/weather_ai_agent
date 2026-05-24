@@ -63,7 +63,6 @@ venv\Scripts\activate
 source venv/bin/activate
 
 pip install -r requirements.txt
-pip install pytz  # 时区转换库（历史记录功能需要）
 ```
 
 ### 3. 配置环境变量
@@ -143,16 +142,11 @@ weather_ai_agent/
 **Q：位置获取失败 / 显示默认位置？**
 > 浏览器需要授权地理位置权限。若无法获取，会自动使用代码中设置的默认位置。
 
-**Q：`ModuleNotFoundError: No module named 'pytz'`？**
-> 运行 `pip install pytz` 安装即可。
-
 ---
 
 ## 贡献与交流
 
-感谢 腾讯元宝、DeepSeek、GitHub Copilot 的大力支持！
-
-欢迎提 Issue 或 PR 交流改进意见。
+感谢 DeepSeek、GitHub Copilot 的大力支持！
 
 ---
 
