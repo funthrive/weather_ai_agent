@@ -30,6 +30,9 @@ lib64/
 *.swp
 *.swo
 
+# Claude local files
+.claude/
+
 # 日志文件
 *.log
 logs/
