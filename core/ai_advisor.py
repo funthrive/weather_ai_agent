@@ -66,7 +66,7 @@ def _judge_weather_change(current_weather_data, last_update_weather_data):
 显著变化的判断标准（满足其一即可）：
 - 体感温度（feels_like）变化超过 3°C
 - 天气状态发生明显变化（如晴转雨、雨转晴等）
-- 风速变化超过 5m/s 或风向发生明显改变
+- 风速变化超过 5m/s 或风向偏转超过 45°
 - 出现新的气象预警信息
 - 湿度变化超过 20%
 
@@ -78,15 +78,9 @@ def _judge_weather_change(current_weather_data, last_update_weather_data):
 变化显著时：
 {"need_update": true, "reasons": "简要列出发生了哪些显著变化及具体数值（如：体感温度从28°C升至33°C；风速从2m/s增至9m/s）"}"""
 
-    brief_last = extract_brief_current(last_update_weather_data)
-    current_for_judge = {
-        "current": current_weather_data.get('current', {}),
-        "alerts": current_weather_data.get('alerts', [])
-    }
-    last_for_judge = {
-        "current": brief_last.get('current', {}),
-        "alerts": brief_last.get('alerts', [])
-    }
+    # 两侧统一使用 extract_brief_current，确保字段对称（均去除 sunrise/sunset）
+    current_for_judge = extract_brief_current(current_weather_data)
+    last_for_judge = extract_brief_current(last_update_weather_data)
     user_message = (
         f"当前天气数据：\n{json.dumps(current_for_judge, indent=2)}"
         f"\n\n上次推送建议时的基准数据（用于对比）：\n{json.dumps(last_for_judge, indent=2)}"
@@ -94,7 +88,8 @@ def _judge_weather_change(current_weather_data, last_update_weather_data):
 
     raw = _call_api(system_prompt, user_message, json_mode=True)
     if raw is None:
-        return {"need_update": False, "reasons": ""}
+        print("判断模块API调用失败，跳过本次更新判断")
+        return {"need_update": False, "reasons": "", "api_error": True}
 
     try:
         result = json.loads(raw)
