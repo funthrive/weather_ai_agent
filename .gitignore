@@ -54,10 +54,11 @@ secrets.py
 .coverage
 htmlcov/
 .tox/
-*test*
-!tests/
-!tests/test_first_run.py
 
 # 数据相关
 *.db
 *.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*

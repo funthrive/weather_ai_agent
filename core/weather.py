@@ -1,116 +1,82 @@
-# 天气数据获取模块：负责从OpenWeatherMap API获取天气信息，包括预警信号
+"""OpenWeather lookup and locale-aware presentation."""
+from datetime import datetime, timezone
 
-import requests  # 用于发送HTTP请求
-from config import WeatherConfig  # 导入天气配置
-from datetime import datetime  # 用于时间处理
+import pytz
+import requests
+from config import WeatherConfig
+from core.i18n import tr
 
-def get_weather_data(lat, lon):
-    """
-    获取指定经纬度的天气数据
-    :param lat: 纬度
-    :param lon: 经度
-    :return: 字典格式的天气数据，如果失败返回None
-    """
-    # 构建请求参数
-    params = {
-        'lat': lat,          # 纬度参数
-        'lon': lon,          # 经度参数
-        'appid': WeatherConfig.API_KEY,  # API密钥
-        'units': WeatherConfig.UNITS,    # 单位制
-        'lang': 'zh_cn'      # 使用中文描述
-    }
-    
+
+def weather_zone(name):
     try:
-        # 发送GET请求到天气API，设置超时时间10秒
-        response = requests.get(WeatherConfig.API_URL, params=params, timeout=10)
-        # 检查响应状态码，200表示成功
-        if response.status_code == 200:
-            # 解析JSON格式的响应数据
-            weather_data = response.json()
-            return weather_data  # 返回天气数据
-        else:
-            # 请求失败时打印错误信息
-            print(f"天气API请求失败，状态码: {response.status_code}")
-            return None
-    except requests.exceptions.Timeout:
-        print("天气API请求超时")
-        return None
-    except requests.exceptions.RequestException:
-        print("天气服务暂时无法连接")
-        return None
-    except ValueError as e:
-        # 处理JSON解析错误
-        print(f"JSON解析错误: {e}")
-        return None
+        return pytz.timezone(name) if isinstance(name, str) and name else pytz.UTC
+    except pytz.UnknownTimeZoneError:
+        return pytz.UTC
 
-def format_weather_data(weather_data):
-    """
-    格式化天气数据为更易读的文本
-    :param weather_data: 原始天气数据
-    :return: 格式化后的字符串
-    """
-    if not weather_data:
-        return "无法获取天气数据"
-    
+
+def get_weather_data(lat, lon, locale="en"):
     try:
-        current = weather_data.get('current', {})
-        
-        # 提取当前天气信息
-        temperature = current.get('temp', 'N/A')
-        humidity = current.get('humidity', 'N/A')
-        description = current['weather'][0]['description'] if current.get('weather') else 'N/A'
-        wind_speed = current.get('wind_speed', 'N/A')
-        pressure = current.get('pressure', 'N/A')
-        feels_like = current.get('feels_like', 'N/A')
-        
-        # 获取位置信息
-        timezone = weather_data.get('timezone', 'N/A')
-        
-        # 构建格式化字符串
-        formatted_text = (
-            f"🌡️ 温度: {temperature}°C (体感 {feels_like}°C)\n"
-            f"💧湿度: {humidity}%\n"
-            f"🌤️ 天气: {description}\n"
-            f"💨风速: {wind_speed} m/s\n"
-            f"📊气压: {pressure} hPa\n"
-            f"📍时区: {timezone}"
+        response = requests.get(
+            WeatherConfig.API_URL,
+            params={
+                "lat": lat, "lon": lon, "appid": WeatherConfig.API_KEY,
+                "units": WeatherConfig.UNITS, "lang": "zh_cn" if locale == "zh-CN" else "en",
+            },
+            timeout=10,
         )
-        
-        return formatted_text
-        
-    except Exception as e:
-        print(f"格式化天气数据时出错: {e}")
-        return "天气数据格式错误"
+        if response.status_code == 200:
+            data = response.json()
+            if isinstance(data, dict) and isinstance(data.get("current"), dict):
+                return data
+        print(f"OpenWeather request did not return weather ({response.status_code})")
+    except (requests.RequestException, ValueError):
+        print("OpenWeather request failed")
+    return None
 
-def get_weather_alerts(weather_data):
-    """
-    提取并格式化天气预警信息
-    :param weather_data: 原始天气数据
-    :return: 预警信息列表，如果没有预警返回空列表
-    """
-    alerts = []
-    
-    if not weather_data or 'alerts' not in weather_data:
-        return alerts
-    
-    try:
-        # 遍历所有预警信息
-        for alert in weather_data['alerts']:
-            # 转换时间戳为可读格式
-            start_time = datetime.fromtimestamp(alert['start']).strftime('%Y-%m-%d %H:%M')
-            end_time = datetime.fromtimestamp(alert['end']).strftime('%Y-%m-%d %H:%M')
-            
-            # 构建预警信息字符串
-            alert_info = (
-                f"⚠️ {alert['event']}\n"
-                f"🕐 时间: {start_time} - {end_time}\n"
-                f"📝 描述: {alert['description']}\n"
-                f"🏢 发布单位: {alert['sender_name']}"
-            )
-            
-            alerts.append(alert_info)
-            
-    except Exception as e:
-        print(f"处理预警信息时出错: {e}")
-    
-    return alerts
+
+def rows(weather_data, locale):
+    current = weather_data.get("current") or {}
+    conditions = current.get("weather") or [{}]
+    description = conditions[0].get("description") if isinstance(conditions[0], dict) else None
+
+    def value(key, unit):
+        number = current.get(key)
+        if type(number) not in (int, float):
+            return "—"
+        return f"{number:g}{unit}"
+
+    feels = value("feels_like", " °C")
+    return [
+        (tr(locale, "temperature"), value("temp", " °C") + f" ({tr(locale, 'feels_like', value=feels)})"),
+        (tr(locale, "humidity"), value("humidity", "%")),
+        (tr(locale, "conditions"), description or "—"),
+        (tr(locale, "wind"), value("wind_speed", " m/s")),
+        (tr(locale, "pressure"), value("pressure", " hPa")),
+        (tr(locale, "timezone"), weather_zone(weather_data.get("timezone")).zone),
+    ]
+
+
+def format_weather_data(weather_data, locale="en"):
+    return "\n".join(f"{label}: {value}" for label, value in rows(weather_data, locale))
+
+
+def get_weather_alerts(weather_data, locale="en"):
+    zone = weather_zone(weather_data.get("timezone"))
+    texts = []
+    for alert in weather_data.get("alerts") or []:
+        if not isinstance(alert, dict) or not alert.get("event"):
+            continue
+        text = [str(alert["event"])]
+        try:
+            start, end = (datetime.fromtimestamp(alert[key], tz=timezone.utc).astimezone(zone)
+                          for key in ("start", "end"))
+            text.append(tr(locale, "alert_time", start=start.strftime("%Y-%m-%d %H:%M %Z"),
+                           end=end.strftime("%Y-%m-%d %H:%M %Z")))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            pass
+        if alert.get("description"):
+            text.append(str(alert["description"]))
+        if alert.get("sender_name"):
+            text.append(tr(locale, "alert_issuer", issuer=alert["sender_name"]))
+        texts.append("\n".join(text))
+    return texts

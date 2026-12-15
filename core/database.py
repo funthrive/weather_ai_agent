@@ -2,6 +2,10 @@
 
 import sqlite3
 import json
+from datetime import datetime, timezone
+
+from config import DATA_FILE
+from core.weather import weather_zone
 
 # 初始化数据库，创建必要的表
 def init_db():
@@ -9,7 +13,7 @@ def init_db():
     初始化数据库，创建必要的表
     这个函数在应用启动时调用，确保数据库表存在
     """
-    conn = sqlite3.connect('weather_ai.db')
+    conn = sqlite3.connect(DATA_FILE)
     cursor = conn.cursor()
     
     # 创建天气记录表
@@ -44,7 +48,7 @@ def init_db():
     
     conn.commit()
     conn.close()
-    print("数据库初始化完成")
+
 
 # 保存天气记录
 def save_weather_record(lat, lon, weather_data, alerts, source='auto'):
@@ -60,7 +64,7 @@ def save_weather_record(lat, lon, weather_data, alerts, source='auto'):
     try:
         if alerts is None:
             alerts = []
-        conn = sqlite3.connect('weather_ai.db')
+        conn = sqlite3.connect(DATA_FILE)
         cursor = conn.cursor()
         cursor.execute('''
         INSERT INTO weather_records (latitude, longitude, weather_data, alerts, source)
@@ -83,7 +87,7 @@ def save_advice_record(weather_record_id, advice_text, update_type='forced'):
     :param update_type: 更新类型（'forced'或'auto'）
     """
     try:
-        conn = sqlite3.connect('weather_ai.db')
+        conn = sqlite3.connect(DATA_FILE)
         cursor = conn.cursor()
         cursor.execute('''
         INSERT INTO advice_records (weather_record_id, advice_text, update_type)
@@ -103,7 +107,7 @@ def get_last_weather_record(lat, lon, exclude_id=None):
     :return: 天气记录字典，如果没有记录返回None
     """
     try:
-        conn = sqlite3.connect('weather_ai.db')
+        conn = sqlite3.connect(DATA_FILE)
         cursor = conn.cursor()
         if exclude_id:
             cursor.execute('''
@@ -146,10 +150,8 @@ def get_weather_history(lat, lon, limit=10):
     :param limit: 返回的记录数量限制
     :return: 天气历史记录列表
     """
-    import pytz
-    from datetime import datetime
     try:
-        conn = sqlite3.connect('weather_ai.db')
+        conn = sqlite3.connect(DATA_FILE)
         cursor = conn.cursor()
         cursor.execute('''
         SELECT id, timestamp, latitude, longitude, weather_data, alerts, source
@@ -163,28 +165,19 @@ def get_weather_history(lat, lon, limit=10):
         history = []
         for record in records:
             weather_data = json.loads(record[4])
-            tz_name = weather_data.get('timezone', 'Asia/Shanghai')
-            try:
-                tz = pytz.timezone(tz_name)
-            except Exception:
-                tz = pytz.timezone('Asia/Shanghai')
-            # record[1] 可能是字符串或datetime
-            if isinstance(record[1], str):
-                utc_dt = datetime.strptime(record[1], '%Y-%m-%d %H:%M:%S')
-            else:
-                utc_dt = record[1]
-            utc_dt = pytz.utc.localize(utc_dt)
-            local_dt = utc_dt.astimezone(tz)
-            local_dt_str = local_dt.strftime('%Y-%m-%d %H:%M:%S')
+            zone = weather_zone(weather_data.get('timezone'))
+            observed_at = datetime.fromisoformat(record[1]).replace(tzinfo=timezone.utc)
+            local_dt_str = observed_at.astimezone(zone).strftime('%Y-%m-%d %H:%M:%S')
             history.append({
                 'id': record[0],
                 'timestamp': local_dt_str,
+                'observed_at': observed_at.isoformat(),
                 'latitude': record[2],
                 'longitude': record[3],
                 'weather_data': weather_data,
                 'alerts': json.loads(record[5]),
                 'source': record[6],
-                'timezone': tz_name
+                'timezone': zone.zone
             })
         return history
     except Exception as e:
@@ -201,7 +194,7 @@ def get_advice_history(lat, lon, limit=10):
     :return: 建议历史记录列表
     """
     try:
-        conn = sqlite3.connect('weather_ai.db')
+        conn = sqlite3.connect(DATA_FILE)
         cursor = conn.cursor()
         cursor.execute('''
         SELECT a.id, a.timestamp, a.advice_text, a.update_type, w.id as weather_id

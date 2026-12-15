@@ -1,148 +1,128 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
-
+<html lang="{{ locale }}">
 <head>
-    <script src="/static/marked.min.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Weather AI Agent</title>
-    <link id="favicon" rel="icon" type="image/svg+xml" href="/static/weather.svg">
-    <!-- 使用Flask的url_for函数引用CSS文件 -->
+    <title>{{ t('app_name') }}</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='weather.svg') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script defer src="{{ url_for('static', filename='marked.min.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='script.js') }}"></script>
 </head>
-
 <body data-weather-ready="{{ 'yes' if weather_ready else 'no' }}"
       data-ai-ready="{{ 'yes' if ai_ready else 'no' }}">
-    <div class="container">
-        <header>
-            <h1>🌤️ 天气AI助手</h1>
-            <p class="subtitle">{% if not weather_ready %}首次使用 · 先配置天气服务{% elif not ai_ready %}仅天气模式 · 未开启 AI 建议{% else %}当前天气、预警和 AI 建议{% endif %}</p>
-        </header>
+<main class="container">
+    <header>
+        <nav class="languages" aria-label="{{ t('language') }}" title="{{ t('language_switch_notice') }}">
+            <a href="{{ url_for('index', lang='zh-CN') }}" lang="zh-CN" hreflang="zh-CN"
+               {% if locale == 'zh-CN' %}aria-current="page"{% endif %}>中文</a>
+            <a href="{{ url_for('index', lang='en') }}" lang="en" hreflang="en"
+               {% if locale == 'en' %}aria-current="page"{% endif %}>English</a>
+        </nav>
+        <h1>{{ t('app_name') }}</h1>
+        <p class="subtitle">{{ t('setup_title' if not weather_ready else 'weather_with_advice' if ai_ready else 'weather_only') }}</p>
+    </header>
 
-        <!-- 天气显示区域 -->
-        <section class="weather-card">
-            <div class="card-header">
-                <h2>🌡️ 当前天气</h2>
-                <button id="refresh-weather-btn" class="btn-small" disabled onclick="refreshWeather()">🔄 刷新</button>
-            </div>
-            <div class="card-content">
-                <p id="location-note" role="status"></p>
-                <form id="manual-location" hidden>
-                    <div class="locate-choice">
-                        <button type="button" class="btn-secondary" id="locate-btn">使用浏览器定位</button>
-                        <span>也可以直接输入经纬度</span>
-                    </div>
-                    <label>纬度（−90 至 90）<input type="number" name="lat" min="-90" max="90" step="any" required></label>
-                    <label>经度（−180 至 180）<input type="number" name="lon" min="-180" max="180" step="any" required></label>
-                    <button type="submit" class="btn-secondary">查询此位置</button>
-                    <small>坐标将发送至 OpenWeather，并与天气一起保存在本地数据库。</small>
-                </form>
-                <div id="weather-info" role="status">{% if not weather_ready %}把项目目录中的 <code>.env.example</code> 复制为 <code>.env</code>，填写 <code>OWM_API_KEY</code>，重启服务并刷新此页。配置完成前不会请求定位或查询天气。{% endif %}</div>
-                <div class="metadata">
-                    <span>最后更新: </span>
-                    <span id="last-update">-</span>
-                    <span> | 来源: </span>
-                    <span id="update-source">-</span>
-                </div>
-            </div>
-        </section>
-
-        <!-- 有预警时显示 -->
-        <section class="alerts-card" id="alerts-card" style="display:none;">
-            <div class="card-header">
-                <h2>⚠️ 天气预警</h2>
-                <span class="badge" id="alerts-count">0</span>
-            </div>
-            <div class="card-content">
-                <div id="alerts-info">暂无预警信息</div>
-            </div>
-        </section>
-
-        <!-- AI建议区域 -->
-        <section class="advice-card">
-            <div class="card-header">
-                <h2>💡 AI建议</h2>
-                <span class="update-badge" id="update-type-badge">{{ '已配置' if ai_ready else '可选' }}</span>
-            </div>
-            <div class="card-content">
-                <div id="advice-info" role="status">{% if ai_ready %}点击「给我点建议」会将可能含坐标的天气数据发送给 DeepSeek，可能产生费用。{% else %}仅查看天气无需 AI 密钥。要生成建议，请在 <code>.env</code> 中填写 <code>DEEPSEEK_API_KEY</code> 并重启服务。{% endif %}</div>
-                <div class="metadata">
-                    <span>更新类型: </span>
-                    <span id="advice-update-type">-</span>
-                    <span> | 时间: </span>
-                    <span id="advice-update-time">-</span>
-                </div>
-            </div>
-        </section>
-
-        <!-- 操作按钮 -->
-        <div class="action-buttons">
-            <button id="get-advice-btn" disabled class="btn-primary" onclick="getAdvice()">
-                💬 给我点建议
-            </button>
-            <button id="show-history-btn" disabled class="btn-secondary" onclick="toggleHistory()">
-                📜 查看历史记录
-            </button>
+    <section class="weather-card">
+        <div class="card-header">
+            <h2>{{ t('query_title') }}</h2>
+            <button type="button" id="refresh-weather-btn" class="btn-small" disabled>{{ t('refresh') }}</button>
         </div>
-
-        <!-- 历史记录区域 -->
-        <section class="history-card" id="history-card" style="display: none;">
-            <div class="card-header">
-                <h2>📊 历史记录</h2>
-                <button class="btn-small" onclick="loadHistory()">🔄 刷新</button>
+        <div class="card-content">
+            <p id="location-note" role="status"></p>
+            <form id="manual-location" hidden>
+                <div class="locate-choice">
+                    <button type="button" class="btn-secondary" id="locate-btn">{{ t('choose_location') }}</button>
+                    <span id="manual-choice">{{ t('manual_choice') }}</span>
+                </div>
+                <label>{{ t('latitude') }}<input type="number" name="lat" min="-90" max="90" step="any" required></label>
+                <label>{{ t('longitude') }}<input type="number" name="lon" min="-180" max="180" step="any" required></label>
+                <button type="submit" class="btn-secondary">{{ t('query_coords') }}</button>
+                <small>{{ t('coords_notice') }}</small>
+            </form>
+            <div id="weather-info" role="status">{% if not weather_ready %}{{ t('setup_info') }}{% endif %}</div>
+            <div class="metadata">
+                <span>{{ t('last_update') }}: <span id="last-update">—</span></span>
+                <span>{{ t('source') }}: <span id="update-source">—</span></span>
             </div>
-            <div class="card-content">
-                <div class="history-controls">
-                    <label for="history-limit">显示数量: </label>
-                    <select id="history-limit">
-                        <option value="5">最近5条</option>
-                        <option value="10" selected>最近10条</option>
-                        <option value="20">最近20条</option>
-                    </select>
-                    <button onclick="loadHistory()">应用</button>
-                </div>
-                <div id="history-info" class="history-list">
-                    加载中...
-                </div>
-            </div>
-        </section>
+        </div>
+    </section>
 
-        <!-- 设置（自动更新间隔）放最底部 -->
-        <section class="control-panel">
-            <h2>⚙️ 控制面板</h2>
-            <div class="control-content">
-                <p class="usage-note">仅在此页面打开时运行。{% if ai_ready %}启用后会定时请求天气，并可能将含位置的天气数据发送给 DeepSeek 生成建议。两项服务都可能收费。{% else %}启用后仅定时查询天气，可能产生天气服务费用。{% endif %}</p>
-                <div class="control-item">
-                    <label for="update-interval">自动更新间隔（秒）:</label>
-                    <input type="number" id="update-interval" value="60" min="30" max="3600">
-                    <button id="set-interval-btn" onclick="setUpdateInterval()">设置间隔</button>
-                </div>
-                <div class="control-buttons">
-                    <button id="start-scheduler-btn" disabled class="btn-primary" onclick="startScheduler()">
-                        ▶️ 启动定时更新
-                    </button>
-                    <button id="stop-scheduler-btn" disabled class="btn-secondary" onclick="stopScheduler()">
-                        ⏹️ 停止定时更新
-                    </button>
-                </div>
-                <div class="status-display">
-                    <span>定时更新状态: </span>
-                    <span id="scheduler-status" class="status-off">未启动</span>
-                    <span id="last-auto-update">最后自动更新: -</span>
-                </div>
-            </div>
-        </section>
+    <section class="alerts-card" id="alerts-card" hidden>
+        <div class="card-header">
+            <h2>{{ t('alerts_title') }}</h2>
+            <span class="badge" id="alerts-count">0</span>
+        </div>
+        <div class="card-content"><div id="alerts-info">{{ t('no_alerts') }}</div></div>
+    </section>
 
-        <!-- 位置信息显示 -->
-        <footer class="location-info">
-            <div>当前位置: <span id="current-location">{{ '尚未选择' if weather_ready else '未请求定位' }}</span></div>
-            <div>城市: <span id="location-city">-</span></div>
-            <div>定位时间: <span id="location-time">-</span></div>
-        </footer>
+    <section class="advice-card">
+        <div class="card-header">
+            <h2>{{ t('advice_title') }}</h2>
+            <span class="update-badge">{{ t('ai_on' if ai_ready else 'ai_optional') }}</span>
+        </div>
+        <div class="card-content">
+            <div id="advice-info" role="status">{{ t('ai_info' if ai_ready else 'ai_setup') }}</div>
+            <div class="metadata">
+                <span>{{ t('update_type') }}: <span id="advice-update-type">—</span></span>
+                <span>{{ t('updated_at') }}: <span id="advice-update-time">—</span></span>
+            </div>
+        </div>
+    </section>
+
+    <div class="action-buttons">
+        <button type="button" id="get-advice-btn" disabled class="btn-primary">{{ t('get_advice') }}</button>
+        <button type="button" id="show-history-btn" disabled class="btn-secondary" aria-expanded="false"
+                aria-controls="history-card">{{ t('history_show') }}</button>
     </div>
 
-    <!-- 使用Flask的url_for函数引用JavaScript文件 -->
-    <script src="{{ url_for('static', filename='script.js') }}"></script>
-</body>
+    <section class="history-card" id="history-card" hidden>
+        <div class="card-header">
+            <h2>{{ t('history_title') }}</h2>
+            <button type="button" class="btn-small" id="refresh-history-btn">{{ t('refresh') }}</button>
+        </div>
+        <div class="card-content">
+            <div class="history-controls">
+                <label for="history-limit">{{ t('history_limit') }}</label>
+                <select id="history-limit">
+                    {% for count in (5, 10, 20) %}
+                        <option value="{{ count }}"{% if count == 10 %} selected{% endif %}>{{ t('history_count', count=count) }}</option>
+                    {% endfor %}
+                </select>
+                <button type="button" id="apply-history-btn">{{ t('apply') }}</button>
+            </div>
+            <div id="history-info" class="history-list" role="status">{{ t('loading') }}</div>
+        </div>
+    </section>
 
+    <section class="control-panel">
+        <h2>{{ t('auto_title') }}</h2>
+        <div class="control-content">
+            <p class="usage-note">{{ t('auto_advice' if ai_ready else 'auto_weather') }}</p>
+            <div class="control-item">
+                <label for="update-interval">{{ t('interval_label') }}</label>
+                <input type="number" id="update-interval" value="60" min="30" max="3600" step="1">
+                <button type="button" id="set-interval-btn" disabled>{{ t('interval_apply') }}</button>
+            </div>
+            <div class="control-buttons">
+                <button type="button" id="start-scheduler-btn" disabled class="btn-primary">{{ t('start') }}</button>
+                <button type="button" id="stop-scheduler-btn" disabled class="btn-secondary">{{ t('stop') }}</button>
+            </div>
+            <div class="status-display">
+                <p>{{ t('auto_status') }}: <span id="scheduler-status" role="status" class="status-off">{{ t('auto_off') }}</span></p>
+                <p>{{ t('last_auto') }}: <span id="last-auto-update">—</span></p>
+                <p id="scheduler-note" role="status"></p>
+            </div>
+        </div>
+    </section>
+
+    <footer class="location-info">
+        <div>{{ t('location_info') }}: <span id="current-location">{{ t('location_unselected' if weather_ready else 'location_unrequested') }}</span></div>
+        <div>{{ t('city') }}: <span id="location-city">—</span></div>
+        <div>{{ t('location_time') }}: <span id="location-time">—</span></div>
+        <p>{{ t('disclosure') }}</p>
+    </footer>
+</main>
+<script id="strings" type="application/json">{{ strings | tojson }}</script>
+</body>
 </html>

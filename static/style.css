@@ -429,39 +429,6 @@ section:hover {
     overflow-x: auto;
 }
 
-/* 预警卡片出现/消失动画 */
-@keyframes alertFadeIn {
-    from {
-        opacity: 0;
-        transform: scale(0.95);
-    }
-
-    to {
-        opacity: 1;
-        transform: scale(1);
-    }
-}
-
-@keyframes alertFadeOut {
-    from {
-        opacity: 1;
-        transform: scale(1);
-    }
-
-    to {
-        opacity: 0;
-        transform: scale(0.95);
-    }
-}
-
-.alert-fade-in {
-    animation: alertFadeIn 0.8s;
-}
-
-.alert-fade-out {
-    animation: alertFadeOut 0.8s;
-}
-
 button:disabled,
 button:disabled:hover {
     cursor: not-allowed;
@@ -521,4 +488,74 @@ button:disabled:hover {
     flex-wrap: wrap;
     align-items: center;
     gap: 0.6rem;
+}
+
+.languages {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.3rem;
+    margin-bottom: 0.85rem;
+}
+
+.languages a {
+    color: #253e51;
+    padding: 0.55rem 0.75rem;
+    border-radius: 8px;
+    text-decoration: none;
+}
+
+.languages a[aria-current="page"] {
+    color: #fff;
+    background: #1768a4;
+}
+
+:focus-visible {
+    outline: 3px solid #1768a4;
+    outline-offset: 3px;
+}
+
+.card-header,
+.control-buttons,
+.history-controls {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.metadata {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 1rem;
+}
+
+#alerts-info {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#scheduler-note {
+    padding-inline: 0.75rem;
+    text-align: center;
+    min-height: 1.15em;
+}
+
+#weather-info,
+#advice-info,
+.history-content,
+.location-info {
+    overflow-wrap: anywhere;
+}
+
+.location-info p {
+    margin-top: 0.8rem;
+}
+
+@media (max-width: 400px) {
+    body { padding: 0.5rem; }
+    .container { margin: 0; padding: 0.85rem; }
+    .card-content, .card-header { padding: 0.85rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
 }
