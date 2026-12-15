@@ -1,153 +1,91 @@
-# Weather AI Agent
+# Weather AI Agent · 天气助手
 
-一个基于 Flask + AI 的智能天气助手网站，支持自动获取天气数据、AI 智能建议、历史记录、自动定时刷新等功能。
+在本机查天气、看预警和历史记录。也可以接入自己的 DeepSeek 账号，按需生成出行和生活建议。
 
-## 功能简介
+**没有密钥也能先打开页面。** 只看天气需要 OpenWeather，不需要 DeepSeek。只有选择位置后才会查询天气，拒绝定位不会替你选城市。
 
-- 🌤️ 实时获取当前位置天气数据（温度、湿度、风速、气压等）
-- 🤖 AI 智能生成生活建议（支持自动监控天气变化触发 / 手动申请）
-- 🕒 自动定时刷新天气和建议
-- 📜 历史天气记录与建议查询
-- ⚠️ 天气预警信息展示
-- 🖥️ 界面美观，支持 Markdown 格式建议渲染
+[本地启动](#本地启动) · [配置天气和建议](#配置天气和建议) · [常见问题](#常见问题) · [English](#english-quick-start)
 
-## 技术栈
+## 本地启动
 
-- **后端**：Python 3, Flask
-- **前端**：HTML, CSS, JavaScript, marked.js
-- **数据库**：SQLite（自动创建，无需额外配置）
-- **天气数据**：OpenWeatherMap One Call API 3.0
-- **AI 建议**：DeepSeek API
+准备 Git 和 Python 3（已用 Python 3.14 验证）。先下载源码：
 
----
-
-## 前置准备：获取 API Key
-
-本项目需要两个第三方 API Key，请在启动前准备好：
-
-### 1. OpenWeatherMap API Key（天气数据）
-
-1. 前往 [OpenWeatherMap](https://openweathermap.org/) 注册账号
-2. 登录后进入 **My API Keys** 页面，生成一个 API Key
-3. ⚠️ **重要**：本项目使用的是 **One Call API 3.0**，需要在账号中单独订阅：
-   - 进入 [My Subscriptions](https://home.openweathermap.org/subscriptions)
-   - 订阅 **One Call API 3.0**（有免费额度，每天 1000 次调用，普通使用完全够用）
-   - 未订阅该套餐将导致天气请求返回 401 错误
-
-### 2. DeepSeek API Key（AI 建议）
-
-1. 前往 [DeepSeek 开放平台](https://platform.deepseek.com/) 注册账号
-2. 进入 **API Keys** 页面，创建一个新的 API Key
-3. 充值少量余额（按 token 计费，费用极低）
-
----
-
-## 快速启动
-
-### 1. 克隆项目
-
-```bash
+```sh
 git clone https://github.com/funthrive/weather_ai_agent.git
 cd weather_ai_agent
 ```
 
-### 2. 安装依赖
+根据操作系统选一组命令。它们直接使用虚拟环境中的 Python，不需要激活脚本。
 
-建议使用虚拟环境：
+**Windows PowerShell**
 
-```bash
-python -m venv venv
-# Windows
-venv\Scripts\activate
-# macOS / Linux
-source venv/bin/activate
-
-pip install -r requirements.txt
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
 ```
 
-### 3. 配置环境变量
+**macOS / Linux**
 
-在项目根目录新建 `.env` 文件，填入以下内容：
-
-```env
-# OpenWeatherMap API Key（必填）
-OWM_API_KEY=your_openweathermap_api_key_here
-
-# DeepSeek API Key（必填）
-DEEPSEEK_API_KEY=your_deepseek_api_key_here
-
-# 调试模式（可选，生产环境建议设为 False）
-DEBUG=True
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python app.py
 ```
 
-> 💡 `.env` 文件已在 `.gitignore` 中忽略，不会被上传到 Git，请勿分享给他人。
+打开 [http://127.0.0.1:5000](http://127.0.0.1:5000)。首次使用且没有密钥时，应该看到配置说明，不会请求定位或反复重试。按 Ctrl+C 停止。
 
-### 4. 启动项目
+## 配置天气和建议
 
-```bash
-python app.py
-```
+把根目录的 [`.env.example`](.env.example) 复制一份，改名为 `.env`。如果已有 `.env`，请直接编辑原文件，**不要覆盖**。
 
-### 5. 浏览器访问
+| 变量 | 什么时候需要 |
+| --- | --- |
+| `OWM_API_KEY` | 查询天气、预警和城市名时必填。请确认自己的 [OpenWeather 账户](https://home.openweathermap.org/api_keys)能访问 [One Call 3.0](https://openweathermap.org/api/one-call-3)。普通 Key 不代表已有该接口权限。 |
+| `DEEPSEEK_API_KEY` | 可选。留空就只查天气，不调用模型。要启用建议，可在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys)创建自己的 Key。 |
+| `DEEPSEEK_MODEL` | 可选，默认 `deepseek-flash`。可用名称和费用见 [DeepSeek 模型文档](https://api-docs.deepseek.com/quick_start/pricing/)。 |
 
-```
-http://localhost:5000
-```
+保存后重新运行对应系统的最后一条启动命令，刷新页面。环境变量优先于 `.env`。本地启动固定关闭 Flask 调试模式，不读取 `DEBUG`。
 
----
+### 第一次查询
 
-## 环境变量说明
+1. 点击「使用浏览器定位」，或手动填写纬度、经度后点「查询此位置」。未取得定位时仍可手填，坐标可以为 0。想换位置时刷新页面重新选择。
+2. 看到温度和更新时间后，可点「查看历史记录」查看**同一组坐标**的历史天气。浏览器定位有轻微偏差时，历史结果可能不同。
+3. 配置了 DeepSeek 后，点「给我点建议」生成一次建议。模型请求失败会显示提示，可以自行决定是否重试。
+4. 「启动定时更新」只在当前页面有效，默认不启动。可设 30 至 3600 秒。天气刷新成功后才会判断是否更新建议；只看天气时不会请求模型。点「停止定时更新」或关闭页面可停止后续轮次。
 
-| 变量名 | 必填 | 说明 |
-|--------|------|------|
-| `OWM_API_KEY` | ✅ 必填 | OpenWeatherMap API Key，用于获取天气数据和反向地理编码 |
-| `DEEPSEEK_API_KEY` | ✅ 必填 | DeepSeek API Key，用于生成 AI 天气建议 |
-| `DEBUG` | 可选 | Flask 调试模式，`True` 开启（开发时用），生产环境设为 `False` |
+### 数据与费用
 
----
-
-## 目录结构
-
-```
-weather_ai_agent/
-├── app.py                # 主应用入口，Flask 路由定义
-├── config.py             # 配置文件，读取环境变量
-├── core/                 # 业务核心模块
-│   ├── ai_advisor.py     # AI 建议模块（调用 DeepSeek API）
-│   ├── database.py       # 数据库模块（SQLite 读写）
-│   └── weather.py        # 天气数据模块（调用 OWM API）
-├── static/               # 前端静态资源
-│   ├── style.css         # 样式文件
-│   ├── script.js         # 前端逻辑
-│   └── marked.min.js     # Markdown 转换库
-├── templates/
-│   └── index.html        # 主页面模板
-├── requirements.txt      # Python 依赖列表
-├── .env                  # 环境变量配置（需自行创建，不提交到 Git）
-└── README.md
-```
-
-运行后会自动在项目根目录生成 `weather_ai.db`（SQLite 数据库文件）。
-
----
+- 查询的位置会发给 OpenWeather。天气、坐标和生成的建议保存在启动目录的 `weather_ai.db` 中。生成 AI 建议时，发给 DeepSeek 的天气数据也可能包含坐标。
+- 天气请求和模型调用都可能产生费用。即使最终没有新建议，自动判断天气变化也可能调用模型。以 60 秒为间隔，连续运行一小时约有 60 次定时天气查询，未计手动刷新、地名查询和 AI 请求。
+- 本项目默认只监听 `127.0.0.1:5000`，没有多用户登录。不要把 Flask 开发服务直接暴露到公网，也不要提交或分享 `.env`、真实坐标、数据库、接口响应或密钥。
 
 ## 常见问题
 
-**Q：天气请求失败，返回 401？**
-> 检查 `OWM_API_KEY` 是否正确，并确认已在 OpenWeatherMap 订阅了 **One Call API 3.0**。新 Key 生效需等待约 2 小时。
+| 现象 | 处理方式 |
+| --- | --- |
+| 配置后仍显示首次使用 | 确认文件名不是 `.env.txt`，文件与 `app.py` 同级；重启进程，再刷新页面。 |
+| 天气获取失败或服务端提示 401 | 检查 Key、One Call 3.0 的访问权限和当前用量限制。先关闭定时更新，确认能手动查询。 |
+| AI 按钮不可用 | 确认已配置 DeepSeek Key、重启服务，并且天气已成功加载。天气刷新或生成建议期间按钮也会暂时停用。 |
+| 有天气却生成不了建议 | 检查网络、账户可用额度和模型名称。只需要天气时可留空 AI Key。 |
 
-**Q：AI 建议无法生成？**
-> 检查 `DEEPSEEK_API_KEY` 是否正确，以及 DeepSeek 账户余额是否充足。
+## 更新与验证
 
-**Q：位置获取失败 / 显示默认位置？**
-> 浏览器需要授权地理位置权限。若无法获取，会自动使用代码中设置的默认位置。
+停止服务，私下备份 `.env`、`weather_ai.db` 和仍存在的数据库伴随文件。在没有本地源码改动的 Git 检出中运行 `git pull --ff-only`，重新安装依赖并启动。**从旧版升级请注意**：直接运行 `app.py` 现在只监听本机；查询位置由你主动选择；模型可在 `.env` 中指定。
+
+[离线测试](tests/test_first_run.py)使用本地替代响应，不查询真实天气、发送模型请求或写入历史。在仓库根目录运行：
+
+- Windows：`.\.venv\Scripts\python.exe -m unittest discover -s tests`
+- macOS / Linux：`.venv/bin/python -m unittest discover -s tests`
+
+[Flask 入口](app.py) · [环境配置](config.py) · [天气与建议逻辑](core/) · [页面](templates/index.html) · [交互脚本](static/script.js)
+
+## English quick start
+
+Run the [commands for your OS](#本地启动) and open [the local dashboard](http://127.0.0.1:5000). No keys are needed to see the setup screen. Copy `.env.example` to `.env`, set `OWM_API_KEY` with access to One Call 3.0, then restart. Choose browser location or enter coordinates manually. Leave `DEEPSEEK_API_KEY` empty for weather-only mode.
+
+Weather queries send coordinates to OpenWeather. AI advice may send location-bearing weather data to DeepSeek. Scheduled updates are opt-in and may incur charges. Keep the local database and credentials private.
 
 ---
 
-## 贡献与交流
-
-感谢 DeepSeek、GitHub Copilot 的大力支持！
-
----
-
-**本项目仅供学习和交流，使用第三方 API 请遵守各平台服务条款。**
+仅供学习交流。使用第三方服务时请遵守相应条款。感谢 DeepSeek 和 GitHub Copilot 的支持。

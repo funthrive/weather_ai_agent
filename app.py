@@ -4,26 +4,38 @@ from core.weather import get_weather_data, get_weather_alerts, format_weather_da
 from core.ai_advisor import get_ai_advice
 from core.database import init_db, save_weather_record, save_advice_record, get_weather_history, get_advice_history
 import requests
+from config import DeepSeekConfig, WeatherConfig
 
 app = Flask(__name__)
 init_db()
 
+def valid_location(lat, lon):
+    return (type(lat) in (int, float) and type(lon) in (int, float)
+            and -90 <= lat <= 90 and -180 <= lon <= 180)
+
+
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template(
+        'index.html',
+        weather_ready=bool(WeatherConfig.API_KEY),
+        ai_ready=bool(DeepSeekConfig.API_KEY),
+    )
 
 @app.route('/get_weather', methods=['POST'])
 def get_weather():
     """
     获取天气数据：接收经纬度，返回天气数据并存库
     """
+    if not WeatherConfig.API_KEY:
+        return jsonify({'error': '请先在 .env 中填写 OWM_API_KEY，再重启服务。'}), 503
     try:
         data = request.get_json()
         lat = data.get('lat')
         lon = data.get('lon')
 
-        if not lat or not lon:
-            return jsonify({'error': '缺少经纬度参数'}), 400
+        if not valid_location(lat, lon):
+            return jsonify({'error': '需要有效的纬度和经度。'}), 400
 
         weather_data = get_weather_data(lat, lon)
 
@@ -37,12 +49,10 @@ def get_weather():
                 'record_id': record_id
             })
         else:
-            return jsonify({'error': '获取天气数据失败'}), 500
+            return jsonify({'error': '暂时无法获取天气，请检查网络、OWM_API_KEY 和 One Call 3.0 权限。'}), 502
 
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        return jsonify({'error': f'服务器错误: {str(e)}'}), 500
+    except Exception:
+        return jsonify({'error': '处理天气数据失败，请稍后刷新。'}), 500
 
 @app.route('/get_location_name', methods=['POST'])
 def get_location_name():
@@ -53,12 +63,14 @@ def get_location_name():
     lat = data.get('lat')
     lon = data.get('lon')
     try:
-        from config import WeatherConfig
         api_key = WeatherConfig.API_KEY
-        if not api_key:
+        if not api_key or not valid_location(lat, lon):
             return jsonify({'location_name': ''})
-        url = f'http://api.openweathermap.org/geo/1.0/reverse?lat={lat}&lon={lon}&limit=1&appid={api_key}'
-        resp = requests.get(url)
+        resp = requests.get(
+            'https://api.openweathermap.org/geo/1.0/reverse',
+            params={'lat': lat, 'lon': lon, 'limit': 1, 'appid': api_key},
+            timeout=10,
+        )
         if resp.status_code == 200 and resp.json():
             info = resp.json()[0]
             name = info.get('name', '')
@@ -71,8 +83,7 @@ def get_location_name():
                 display += f', {country}'
             return jsonify({'location_name': display})
         return jsonify({'location_name': ''})
-    except Exception as e:
-        print('get_location_name error:', e)
+    except (requests.RequestException, ValueError, KeyError, TypeError, IndexError, AttributeError):
         return jsonify({'location_name': ''})
 
 @app.route('/get_advice', methods=['POST'])
@@ -80,6 +91,8 @@ def get_advice():
     """
     获取AI建议：由前端传入天气数据和基准数据，返回建议及是否更新标志
     """
+    if not DeepSeekConfig.API_KEY:
+        return jsonify({'error': 'AI 建议未启用。请填写 DEEPSEEK_API_KEY 并重启服务。'}), 503
     try:
         data = request.get_json()
         weather_data = data.get('weather_data')
@@ -101,8 +114,8 @@ def get_advice():
             'need_update': need_update
         })
 
-    except Exception as e:
-        return jsonify({'error': f'生成建议失败: {str(e)}'}), 500
+    except Exception:
+        return jsonify({'error': '暂时无法生成建议，请稍后重试。'}), 502
 
 @app.route('/get_history', methods=['POST'])
 def get_history():
@@ -115,8 +128,8 @@ def get_history():
         lon = data.get('lon')
         limit = data.get('limit', 10)
 
-        if not lat or not lon:
-            return jsonify({'error': '缺少经纬度参数'}), 400
+        if not valid_location(lat, lon):
+            return jsonify({'error': '需要有效的纬度和经度。'}), 400
 
         history = get_weather_history(lat, lon, limit)
         formatted_history = []
@@ -137,9 +150,9 @@ def get_history():
             'history': formatted_history
         })
 
-    except Exception as e:
-        return jsonify({'error': f'获取历史记录失败: {str(e)}'}), 500
+    except Exception:
+        return jsonify({'error': '获取历史记录失败，请稍后重试。'}), 500
 
 
 if __name__ == '__main__':
-    app.run(debug=False, host='0.0.0.0', port=5000)
+    app.run(debug=False, host='127.0.0.1', port=5000)

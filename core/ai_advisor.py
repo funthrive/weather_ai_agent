@@ -34,6 +34,7 @@ def _call_api(system_prompt, user_message, json_mode=False):
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message}
         ],
+        "thinking": {"type": "disabled"},
         "stream": False
     }
     if json_mode:
@@ -43,16 +44,16 @@ def _call_api(system_prompt, user_message, json_mode=False):
         response = requests.post(
             f"{DeepSeekConfig.API_URL}/chat/completions",
             headers=headers,
-            json=data
+            json=data,
+            timeout=(10, 60),
         )
         if response.status_code == 200:
             return response.json()['choices'][0]['message']['content']
         else:
             print(f"DeepSeek API请求失败，状态码: {response.status_code}")
-            print(f"响应内容: {response.text}")
             return None
-    except Exception as e:
-        print(f"DeepSeek API请求异常: {e}")
+    except (requests.RequestException, ValueError, KeyError, TypeError, IndexError):
+        print("DeepSeek 请求失败或返回内容不完整")
         return None
 
 
@@ -99,7 +100,7 @@ def _judge_weather_change(current_weather_data, last_update_weather_data):
         }
     except Exception as e:
         print(f"判断模块JSON解析失败: {e}")
-        return {"need_update": False, "reasons": ""}
+        return {"need_update": False, "reasons": "", "api_error": True}
 
 
 def _generate_advice(current_weather_data, reasons=""):
@@ -155,7 +156,7 @@ def get_ai_advice(current_weather_data, last_update_weather_data=None, force_upd
         if force_update:
             # 强制更新：直接生成建议，无需判断
             advice = _generate_advice(current_weather_data)
-            if advice is None:
+            if not advice:
                 return {"advice": "抱歉，暂时无法生成建议。请稍后再试。", "need_update": False}
             return {"advice": advice, "need_update": True}
 
@@ -168,6 +169,8 @@ def get_ai_advice(current_weather_data, last_update_weather_data=None, force_upd
                 # 无基准数据（首次）：直接推送，reasons 留空以使用无"变化说明"的章节结构
                 judgment = {"need_update": True, "reasons": ""}
 
+            if judgment.get("api_error"):
+                return {"advice": "暂时无法判断天气变化，请检查 AI 服务配置。", "need_update": False}
             if not judgment["need_update"]:
                 print("天气变化不显著，无需更新建议")
                 return {"advice": "", "need_update": False}
@@ -175,7 +178,7 @@ def get_ai_advice(current_weather_data, last_update_weather_data=None, force_upd
             # 第二步：变化显著，带原因生成建议
             print(f"天气变化显著，原因：{judgment['reasons']}，开始生成建议")
             advice = _generate_advice(current_weather_data, reasons=judgment["reasons"])
-            if advice is None:
+            if not advice:
                 return {"advice": "抱歉，暂时无法生成建议。请稍后再试。", "need_update": False}
             return {"advice": advice, "need_update": True}
 

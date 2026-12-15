@@ -8,115 +8,110 @@ let autoUpdateTimer = null;
 let autoUpdateInterval = 60; // 当前定时器间隔（秒）
 let lastUpdateWeatherData = null; // 上次成功推送建议时的天气数据，自动监控的比较基准
 
+const weatherReady = document.body.dataset.weatherReady === 'yes';
+const aiReady = document.body.dataset.aiReady === 'yes';
+let weatherPending = false;
+let advicePending = false;
+
 document.addEventListener('DOMContentLoaded', function () {
-    initializeButtonStates();
-    getCurrentLocation();
+    updateControls();
+    if (weatherReady) setupLocationChoice();
 });
 
-function initializeButtonStates() {
-    setText('last-auto-update', '最后自动更新: -');
-    setDisabled('get-advice-btn', true);
-    setDisabled('start-scheduler-btn', true);
-    setDisabled('stop-scheduler-btn', true);
-    setDisabled('show-history-btn', true);
+function updateControls() {
+    const busy = weatherPending || advicePending;
+    const canRefresh = weatherReady && currentLocation !== null;
+    setDisabled('refresh-weather-btn', !canRefresh || busy);
+    setDisabled('get-advice-btn', !aiReady || !currentWeatherData || busy);
+    setDisabled('start-scheduler-btn', !canRefresh || autoUpdateTimer !== null);
+    setDisabled('stop-scheduler-btn', autoUpdateTimer === null);
+    setDisabled('show-history-btn', !canRefresh);
+    setDisabled('set-interval-btn', !weatherReady);
 }
 
-function getCurrentLocation() {
-    const DEFAULT_LOCATION = { lat: 23.3535, lon: 116.6820 };
-    const DEFAULT_CITY = '汕头';
+function setupLocationChoice() {
+    const form = document.getElementById('manual-location');
+    const locate = document.getElementById('locate-btn');
+    form.hidden = false;
+    locate.hidden = !navigator.geolocation;
 
-    function useDefault(reason) {
-        setText('weather-info', reason + '，已自动使用默认位置' + DEFAULT_CITY);
-        setText('current-location', '默认：' + DEFAULT_CITY);
-        setText('location-city', DEFAULT_CITY);
-        setText('location-time', formatDateTime(new Date()));
-        currentLocation = DEFAULT_LOCATION;
-        enableButtons();
-        getWeatherData(currentLocation.lat, currentLocation.lon);
-    }
-
-    if (!navigator.geolocation) {
-        useDefault('您的浏览器不支持地理位置功能');
-        return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-        function (position) {
-            currentLocation = {
-                lat: position.coords.latitude,
-                lon: position.coords.longitude
-            };
-            setText('current-location', `纬度: ${currentLocation.lat.toFixed(4)}, 经度: ${currentLocation.lon.toFixed(4)}`);
-            setText('location-time', formatDateTime(new Date()));
-            fetch('/get_location_name', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ lat: currentLocation.lat, lon: currentLocation.lon })
-            })
-                .then(r => r.json())
-                .then(data => setText('location-city', data.location_name || '-'));
-            enableButtons();
-            getWeatherData(currentLocation.lat, currentLocation.lon);
-        },
-        function (error) {
-            const msgs = {
-                [error.PERMISSION_DENIED]: '用户拒绝了位置访问权限',
-                [error.POSITION_UNAVAILABLE]: '位置信息不可用',
-                [error.TIMEOUT]: '获取位置超时'
-            };
-            useDefault('无法获取位置信息：' + (msgs[error.code] || '未知错误'));
-        },
-        { timeout: 10000 }
-    );
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (locate.disabled || !form.reportValidity()) return;
+        form.hidden = true;
+        setLocation(form.elements.lat.valueAsNumber, form.elements.lon.valueAsNumber, '手动位置');
+    });
+    locate.addEventListener('click', () => {
+        for (const control of form.elements) control.disabled = true;
+        setText('location-note', '正在获取位置…');
+        navigator.geolocation.getCurrentPosition(
+            ({ coords }) => {
+                form.hidden = true;
+                setLocation(coords.latitude, coords.longitude, '浏览器定位');
+            },
+            () => {
+                for (const control of form.elements) control.disabled = false;
+                setText('location-note', '未取得位置，尚未查询天气。你可以直接输入经纬度。');
+            },
+            { timeout: 10000 }
+        );
+    });
 }
 
-function enableButtons() {
-    setDisabled('get-advice-btn', false);
-    setDisabled('start-scheduler-btn', false);
-    setDisabled('stop-scheduler-btn', false);
-    setDisabled('show-history-btn', false);
-}
-
-function getWeatherData(lat, lon, sourceType = '手动更新') {
-    getWeatherDataWithRetry(lat, lon, 0, sourceType);
-}
-
-function getWeatherDataWithRetry(lat, lon, retryCount, sourceType = '手动更新') {
-    if (retryCount === 0) {
-        setText('weather-info', "正在获取天气数据...");
-    }
-    fetch('/get_weather', {
+function setLocation(lat, lon, source) {
+    currentLocation = { lat, lon };
+    setText('location-note', source + ' · 正在确认城市…');
+    setText('current-location', `纬度: ${lat.toFixed(4)}, 经度: ${lon.toFixed(4)}`);
+    setText('location-time', formatDateTime(new Date()));
+    fetch('/get_location_name', {
         method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-            lat: lat,
-            lon: lon
-        })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(currentLocation)
     })
-        .then(response => {
-            if (!response.ok) {
-                throw new Error(`HTTP错误! 状态码: ${response.status}`);
-            }
-            return response.json();
-        })
-        .then(data => {
-            if (data.success) {
-                updateWeatherDisplay(data, sourceType);
-            } else {
-                throw new Error(data.error || '获取天气数据失败');
-            }
-        })
-        .catch(error => {
-            if (retryCount < 4) {
-                setText('weather-info', `请求失败，正在重试第${retryCount + 1}次...`);
-                setTimeout(() => getWeatherDataWithRetry(lat, lon, retryCount + 1, sourceType), 2000);
-            } else {
-                setText('weather-info', `获取天气数据失败: ${error.message}`);
-                console.error('获取天气数据失败:', error);
-            }
+        .then(r => r.json())
+        .then(data => data.location_name)
+        .catch(() => '')
+        .then(city => {
+            setText('location-city', city || '-');
+            setText('location-note', city ? source + ' · ' + city : source + ' · 按所选坐标查询');
         });
+    getWeatherData(lat, lon);
+}
+
+async function postJSON(url, body) {
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) {
+        throw new Error(data.error || '请求未完成，请稍后重试。');
+    }
+    return data;
+}
+
+async function getWeatherData(lat, lon, sourceType = '手动更新') {
+    if (!weatherReady || weatherPending || advicePending) return false;
+    weatherPending = true;
+    updateControls();
+    setText('weather-info', '正在获取天气数据…');
+    try {
+        const data = await postJSON('/get_weather', { lat, lon });
+        updateWeatherDisplay(data, sourceType);
+        return true;
+    } catch (error) {
+        currentWeatherData = null;
+        currentRecordId = null;
+        setText('weather-info', '天气加载失败：' + error.message);
+        setText('update-source', '-');
+        setText('last-update', '-');
+        document.getElementById('alerts-card').style.display = 'none';
+        return false;
+    } finally {
+        weatherPending = false;
+        updateControls();
+    }
 }
 
 // 更新天气显示
@@ -134,6 +129,7 @@ function updateWeatherDisplay(data, sourceType = '手动更新') {
         const iconUrl = `https://openweathermap.org/img/wn/${iconId}.png`;
         const favicon = document.getElementById('favicon');
         if (favicon) {
+            favicon.type = 'image/png';
             favicon.href = iconUrl;
         }
     }
@@ -176,84 +172,51 @@ function updateWeatherDisplay(data, sourceType = '手动更新') {
 
 }
 
-// 自动刷新天气和AI建议
-function autoUpdateWeatherAndAdvice() {
-    if (!currentLocation) return;
-    getWeatherDataWithRetry(currentLocation.lat, currentLocation.lon, 0, '自动更新');
-    setTimeout(() => {
-        getAdviceWithRetry(currentWeatherData, lastUpdateWeatherData, currentRecordId, false, 0);
-    }, 1000);
+// 不在天气请求完成前生成建议，也不在用户停止定时器后追加请求。
+async function autoUpdateWeatherAndAdvice() {
+    const timer = autoUpdateTimer;
+    if (!timer || !currentLocation) return;
+    const loaded = await getWeatherData(currentLocation.lat, currentLocation.lon, '自动更新');
+    if (!loaded || timer !== autoUpdateTimer) return;
+    setText('last-auto-update', '最后自动更新: ' + formatDateTime(new Date()));
+    if (aiReady) await getAdvice(false);
 }
 
-function getAdvice() {
-    if (!currentWeatherData) {
-        alert('请等待天气数据加载完成');
-        return;
-    }
+async function getAdvice(forceUpdate = true) {
+    if (!aiReady || !currentWeatherData || weatherPending || advicePending) return;
+    advicePending = true;
+    updateControls();
+    const weatherData = currentWeatherData;
     const button = document.getElementById('get-advice-btn');
-    if (button) {
-        button.disabled = true;
-        button.textContent = '生成中...';
-    }
-    setText('advice-info', 'AI正在生成建议...');
-    getAdviceWithRetry(currentWeatherData, lastUpdateWeatherData, currentRecordId, true, 0, button);
-}
-
-// lastWeatherSnapshot：调用时传入的基准数据快照，与全局 lastUpdateWeatherData 同名参数已改名，
-// 避免遮蔽全局变量（shadowing bug），确保回调内能正确更新全局基准数据。
-function getAdviceWithRetry(weatherData, lastWeatherSnapshot, recordId, forceUpdate, retryCount, button) {
-    fetch('/get_advice', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
+    button.textContent = '生成中…';
+    if (forceUpdate) setText('advice-info', 'AI 正在生成建议…');
+    try {
+        // 计费请求失败后由用户决定何时重试，不自动重复生成。
+        const data = await postJSON('/get_advice', {
             weather_data: weatherData,
-            last_update_weather_data: lastWeatherSnapshot,
-            record_id: recordId,
+            last_update_weather_data: lastUpdateWeatherData,
+            record_id: currentRecordId,
             force_update: forceUpdate
-        })
-    })
-        .then(response => {
-            if (!response.ok) {
-                throw new Error(`HTTP错误! 状态码: ${response.status}`);
-            }
-            return response.json();
-        })
-        .then(data => {
-            if (!forceUpdate) {
-                setText('last-auto-update', '最后自动更新: ' + formatDateTime(new Date()));
-            }
-            if (data.success) {
-                // 只在真正有新建议时才更新显示和基准数据
-                if (data.need_update && data.advice) {
-                    setHTML('advice-info', marked.parse(data.advice));
-                    setText('advice-update-type', forceUpdate ? '手动更新' : '自动更新');
-                    setText('advice-update-time', formatDateTime(new Date()));
-                    // 更新全局基准数据，下次自动监控以此为比较基准
-                    lastUpdateWeatherData = weatherData;
-                }
-                if (button) {
-                    button.disabled = false;
-                    button.textContent = '💬 给我点建议';
-                }
-            } else {
-                throw new Error(data.error || '生成建议失败');
-            }
-        })
-        .catch(error => {
-            if (retryCount < 4) {
-                setText('advice-info', `建议请求失败，正在重试第${retryCount + 1}次...`);
-                setTimeout(() => getAdviceWithRetry(weatherData, lastWeatherSnapshot, recordId, forceUpdate, retryCount + 1, button), 2000);
-            } else {
-                setText('advice-info', `获取建议失败: ${error.message}`);
-                if (button) {
-                    button.disabled = false;
-                    button.textContent = '💬 给我点建议';
-                }
-                console.error('获取AI建议失败:', error);
-            }
         });
+        if (data.need_update && data.advice) {
+            setHTML('advice-info', marked.parse(data.advice));
+            setText('advice-update-type', forceUpdate ? '手动更新' : '自动更新');
+            setText('advice-update-time', formatDateTime(new Date()));
+            lastUpdateWeatherData = weatherData;
+        } else if (data.advice || forceUpdate) {
+            setText('advice-info', data.advice || '未生成建议，请稍后重试。');
+            setText('advice-update-type', '-');
+            setText('advice-update-time', '-');
+        }
+    } catch (error) {
+        setText('advice-info', '建议加载失败：' + error.message);
+        setText('advice-update-type', '-');
+        setText('advice-update-time', '-');
+    } finally {
+        advicePending = false;
+        button.textContent = '💬 给我点建议';
+        updateControls();
+    }
 }
 
 function startScheduler() {
@@ -272,8 +235,7 @@ function startScheduler() {
     alert(`定时天气更新已启动，间隔: ${interval}秒`);
     setText('scheduler-status', '运行中');
     document.getElementById('scheduler-status').className = 'status-on';
-    setDisabled('start-scheduler-btn', true);
-    setDisabled('stop-scheduler-btn', false);
+    updateControls();
 }
 
 function stopScheduler() {
@@ -284,8 +246,7 @@ function stopScheduler() {
     alert('定时天气更新已停止');
     setText('scheduler-status', '未启动');
     document.getElementById('scheduler-status').className = 'status-off';
-    setDisabled('start-scheduler-btn', false);
-    setDisabled('stop-scheduler-btn', true);
+    updateControls();
 }
 
 // 更新自动更新间隔（若定时器正在运行则立即重启）

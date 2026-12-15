@@ -461,3 +461,64 @@ section:hover {
 .alert-fade-out {
     animation: alertFadeOut 0.8s;
 }
+
+button:disabled,
+button:disabled:hover {
+    cursor: not-allowed;
+    transform: none;
+    background: #dfe6e9;
+    color: #535e63;
+}
+
+#weather-info, #advice-info, .usage-note {
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+}
+
+.usage-note {
+    padding: 0 1rem;
+    font-size: 0.9rem;
+    color: #505e67;
+}
+
+#manual-location:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.75rem;
+    margin: 0.75rem 0;
+}
+
+#manual-location label {
+    flex: 1 1 10rem;
+    min-width: 0;
+}
+
+#manual-location input {
+    display: block;
+    width: 100%;
+    font-size: 1rem;
+    margin-top: 0.25rem;
+    padding: 0.5rem;
+    border: 1px solid #8d999e;
+    border-radius: 4px;
+}
+
+#manual-location small {
+    flex-basis: 100%;
+    color: #505e67;
+}
+
+#location-note {
+    margin-bottom: 0.4rem;
+    color: #455b67;
+    overflow-wrap: anywhere;
+}
+
+.locate-choice {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+}

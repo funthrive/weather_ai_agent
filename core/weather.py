@@ -31,14 +31,12 @@ def get_weather_data(lat, lon):
         else:
             # 请求失败时打印错误信息
             print(f"天气API请求失败，状态码: {response.status_code}")
-            print(f"响应内容: {response.text}")
             return None
     except requests.exceptions.Timeout:
         print("天气API请求超时")
         return None
-    except requests.exceptions.RequestException as e:
-        # 处理网络请求异常
-        print(f"网络请求错误: {e}")
+    except requests.exceptions.RequestException:
+        print("天气服务暂时无法连接")
         return None
     except ValueError as e:
         # 处理JSON解析错误

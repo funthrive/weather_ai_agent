@@ -45,6 +45,8 @@ Thumbs.db
 config.ini
 secrets.py
 .env
+.env.*
+!.env.example
 *.key
 *.pem
 
@@ -53,6 +55,9 @@ secrets.py
 htmlcov/
 .tox/
 *test*
+!tests/
+!tests/test_first_run.py
 
 # 数据相关
 *.db
+*.db-*
