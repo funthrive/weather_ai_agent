@@ -20,7 +20,7 @@
     "location_manual": "Entered coordinates",
     "location_browser": "Browser location",
     "location_city_pending": "{source} · Looking up the place…",
-    "location_city_unknown": "{source} · Using the selected coordinates",
+    "location_city_unknown": "{source} · Place name unavailable. Using the selected coordinates.",
     "location_coordinates": "Latitude: {lat}, longitude: {lon}",
     "location_unselected": "No location selected",
     "location_unrequested": "Not requested",
@@ -90,7 +90,9 @@
     "history_data_error": "History is unavailable. Try again later.",
     "request_invalid": "Send a JSON object.",
     "disclosure": "Data source: OpenWeather. For severe weather, follow your local weather authority.",
-    "language_switch_notice": "Changing language reloads the page and stops scheduled updates. It won’t fetch your previous location again."
+    "language_switch_notice": "Changing language reloads the page and stops scheduled updates. It won’t fetch your previous location again.",
+    "change_location": "Change location",
+    "cancel_location": "Cancel"
   },
   "zh-CN": {
     "language": "语言",
@@ -113,7 +115,7 @@
     "location_manual": "手动位置",
     "location_browser": "浏览器定位",
     "location_city_pending": "{source} · 正在确认地点…",
-    "location_city_unknown": "{source} · 按所选坐标查询",
+    "location_city_unknown": "{source} · 未查到地点名称，按所选坐标查询。",
     "location_coordinates": "纬度：{lat}，经度：{lon}",
     "location_unselected": "尚未选择位置",
     "location_unrequested": "未请求定位",
@@ -183,6 +185,8 @@
     "history_data_error": "获取历史记录失败，请稍后重试。",
     "request_invalid": "请发送 JSON 对象。",
     "disclosure": "天气数据来自 OpenWeather。遇到恶劣天气，请以当地气象部门预警为准。",
-    "language_switch_notice": "切换语言会重新加载页面并停止定时更新，不会重新查询上次的位置。"
+    "language_switch_notice": "切换语言会重新加载页面并停止定时更新，不会重新查询上次的位置。",
+    "change_location": "更换位置",
+    "cancel_location": "取消"
   }
 }

@@ -26,7 +26,10 @@
     <section class="weather-card">
         <div class="card-header">
             <h2>{{ t('query_title') }}</h2>
-            <button type="button" id="refresh-weather-btn" class="btn-small" disabled>{{ t('refresh') }}</button>
+            <div class="weather-actions">
+                <button type="button" id="change-location-btn" class="btn-small" aria-controls="manual-location" hidden>{{ t('change_location') }}</button>
+                <button type="button" id="refresh-weather-btn" class="btn-small" disabled>{{ t('refresh') }}</button>
+            </div>
         </div>
         <div class="card-content">
             <p id="location-note" role="status"></p>
@@ -38,6 +41,8 @@
                 <label>{{ t('latitude') }}<input type="number" name="lat" min="-90" max="90" step="any" required></label>
                 <label>{{ t('longitude') }}<input type="number" name="lon" min="-180" max="180" step="any" required></label>
                 <button type="submit" class="btn-secondary">{{ t('query_coords') }}</button>
+                <button type="button" id="cancel-location-btn" class="btn-small" hidden>{{ t('cancel_location') }}</button>
+                <p id="location-input-status" role="status"></p>
                 <small>{{ t('coords_notice') }}</small>
             </form>
             <div id="weather-info" role="status">{% if not weather_ready %}{{ t('setup_info') }}{% endif %}</div>

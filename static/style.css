@@ -559,3 +559,18 @@ button:disabled:hover {
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.weather-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+#location-input-status {
+    flex-basis: 100%;
+    margin: 0;
+}
+
+#location-input-status:empty {
+    display: none;
+}

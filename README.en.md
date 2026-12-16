@@ -49,7 +49,7 @@ This is a **local, personal service**. `app.py` listens on `127.0.0.1:5000` and 
 ## First use
 
 1. Pick “中文” or “English” at the top. Until you choose, the app follows browser preferences, supporting Simplified Chinese and English; other languages fall back to English. Your choice is remembered in this browser. Switching languages reloads the page and stops scheduled updates without re-querying your previous location.
-2. Choose a location before making a request. Click “Use browser location” or enter latitude and longitude and click “Check this location.” Declining browser location leaves manual input available; no city is selected for you. To choose somewhere else, reload the page.
+2. Choose a location before making a request. Click “Use browser location” or enter latitude and longitude and click “Check this location.” Declining browser location leaves manual input available; no city is selected for you. Use “Change location” to pick another place without reloading. Submitting clears the previous place and stops scheduled updates. Late results from that place cannot appear under the new one.
 3. When the temperature appears, “Show history” lists past weather for **the same coordinates**. Times use the weather location’s time zone, or UTC if the provider does not supply a valid zone. Units stay °C, m/s, and hPa; changing language does not change units or history.
 4. With DeepSeek configured, click “Get advice.” New advice follows the selected language. Weather descriptions, place names, saved text, and alerts may retain the source language.
 5. Scheduled updates are optional (30–3600 seconds). They run only while this page stays open. An advice check waits for that round’s weather request to succeed. Closing the page or selecting “Stop scheduled updates” stops future rounds, not a request that has already been sent.
@@ -78,6 +78,8 @@ The [first-run tests](tests/test_first_run.py) check configuration and provider 
 
 - Windows: `.\.venv\Scripts\python.exe -m unittest discover -s tests`
 - macOS / Linux: `.venv/bin/python -m unittest discover -s tests`
+
+For an optional [browser regression check](tests/browser_location_race.py), install Playwright in the virtual environment. On Windows with Edge, run `.\.venv\Scripts\python.exe tests/browser_location_race.py --channel msedge`. On macOS or Linux with Playwright Chromium installed, run `.venv/bin/python tests/browser_location_race.py`. Local fixtures simulate slow requests and cover quick location changes, failures, and switching languages in both locales without calling providers.
 
 [Flask entry point](app.py) · [Configuration](config.py) · [UI translations](locales.json) · [Page template](templates/index.html)
 

@@ -49,7 +49,7 @@ python3 -m venv .venv
 ## 第一次使用
 
 1. 顶部可选「中文」或「English」。未选时跟随浏览器偏好，支持简体中文和英语，其他语言回落英语。语言选择保存在这个浏览器；切换会重新加载页面并停止定时更新，不会重新查询上次位置。
-2. 先选位置：「使用浏览器定位」，或手填经纬度后点「查询此位置」。拒绝定位仍可手填，不会给你代选城市。换地方时刷新页面后重新选择。
+2. 先选位置：「使用浏览器定位」，或手填经纬度后点「查询此位置」。拒绝定位仍可手填，不会给你代选城市。点「更换位置」可在当前页重新选择。提交后会清掉上一地点的显示并停止定时更新；旧请求即使后来返回，也不会显示在新地点上。
 3. 温度显示后可点「查看历史记录」，查看**同一组坐标**的以往天气。时间按天气地点的时区显示，供应商未给有效时区时使用 UTC。数据单位保持 °C、m/s 和 hPa，语言切换不改单位或历史。
 4. 配置 DeepSeek 后可点「获取建议」。新建议跟随所选语言；天气描述、地名、历史文字和机构预警可能保留来源语言。
 5. 可选定时更新（30–3600 秒）。只有本页保持打开时才运行；当轮天气成功后才会尝试生成建议。关闭页面或点「停止定时更新」即停止后续轮次，不会撤销已经发出的请求。
@@ -78,6 +78,8 @@ python3 -m venv .venv
 
 - Windows：`.\.venv\Scripts\python.exe -m unittest discover -s tests`
 - macOS / Linux：`.venv/bin/python -m unittest discover -s tests`
+
+可选的[浏览器回归测试](tests/browser_location_race.py)：在虚拟环境里安装 Playwright 后，Windows 有 Edge 可运行 `.\.venv\Scripts\python.exe tests/browser_location_race.py --channel msedge`；macOS / Linux 有 Playwright Chromium 可运行 `.venv/bin/python tests/browser_location_race.py`。测试用本地延迟替代服务验证中英界面快速换位置、失败和语言切换，不访问真实供应商。
 
 [Flask 入口](app.py) · [环境配置](config.py) · [界面翻译](locales.json) · [页面](templates/index.html)
 
