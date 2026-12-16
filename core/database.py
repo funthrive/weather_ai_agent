@@ -65,15 +65,14 @@ def save_weather_record(lat, lon, weather_data, alerts, source='auto'):
     try:
         if alerts is None:
             alerts = []
-        conn = sqlite3.connect(DATA_FILE)
-        cursor = conn.cursor()
-        cursor.execute('''
-        INSERT INTO weather_records (latitude, longitude, weather_data, alerts, source)
-        VALUES (?, ?, ?, ?, ?)
-        ''', (lat, lon, json.dumps(weather_data), json.dumps(alerts), source))
-        record_id = cursor.lastrowid
-        conn.commit()
-        conn.close()
+        with closing(sqlite3.connect(DATA_FILE)) as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+            INSERT INTO weather_records (latitude, longitude, weather_data, alerts, source)
+            VALUES (?, ?, ?, ?, ?)
+            ''', (lat, lon, json.dumps(weather_data), json.dumps(alerts), source))
+            record_id = cursor.lastrowid
+            conn.commit()
         return record_id
     except Exception as e:
         print(f"[数据库] 保存天气记录失败: {e}")

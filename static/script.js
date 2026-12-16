@@ -90,6 +90,11 @@ function displayWeather(selection, data, automatic) {
         row.textContent = t(key) + ': ' + value;
         info.append(row);
     }
+    if (data.record_id == null) {
+        const notice = document.createElement('p');
+        notice.textContent = t('weather_not_saved');
+        info.append(notice);
+    }
     text('alerts-info', data.alerts.length ? data.alerts.join('\n\n') : t('no_alerts'));
     text('alerts-count', data.alerts.length);
     $('alerts-card').hidden = data.alerts.length === 0;

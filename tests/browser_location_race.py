@@ -69,6 +69,7 @@ class Fixtures:
         self.lock = Lock()
         self.expected = defaultdict(deque)
         self.replies = []
+        self.unsaved = False
         self.unexpected = []
 
     def queue(self, kind, city, hold=False, failure=False):
@@ -267,6 +268,20 @@ def pending_history_and_advice(page, f, locale):
     assert page.evaluate("window.fixture.adviceIds") == [101, 101, 102]
 
 
+def unsaved_weather(page, f, locale):
+    f.unsaved = True
+    f.queue("weather", "B")
+    f.queue("place", "B")
+    choose(page, "B")
+    expect(page.locator("#weather-info")).to_contain_text("Fixture B weather")
+    expect(page.locator("#weather-info")).to_contain_text(STRINGS[locale]["weather_not_saved"])
+    f.unsaved = False
+    f.queue("weather", "B")
+    page.locator("#refresh-weather-btn").click()
+    expect(page.locator("#weather-info")).to_contain_text("Fixture B weather")
+    expect(page.locator("#weather-info")).not_to_contain_text(STRINGS[locale]["weather_not_saved"])
+
+
 def scheduled_switch(page, f, locale):
     f.queue("weather", "A")
     f.queue("place", "A")
@@ -307,7 +322,7 @@ def main(channel):
             ) as external:
                 browser = p.chromium.launch(channel=channel, headless=True)
                 for locale in ("en", "zh-CN"):
-                    for case in (pending_weather_and_place, obsolete_failures, pending_history_and_advice, scheduled_switch):
+                    for case in (pending_weather_and_place, obsolete_failures, pending_history_and_advice, scheduled_switch, unsaved_weather):
                         f = Fixtures()
                         context = browser.new_context(locale=locale, service_workers="block",
                                                       viewport={"width": 320 if locale == "en" else 390, "height": 852})
@@ -328,7 +343,7 @@ def main(channel):
                         with patch.multiple(
                             app, get_weather_data=f.forecast, get_ai_advice=f.advice,
                             get_weather_history=f.history, get_advice_history=lambda *args: [],
-                            save_weather_record=lambda lat, *args, **kw: 101 + lat,
+                            save_weather_record=lambda lat, *args, **kw: None if f.unsaved else 101 + lat,
                             save_advice_record=lambda *args, **kw: None,
                         ), patch.object(app.requests, "get", side_effect=f.place):
                             try:
