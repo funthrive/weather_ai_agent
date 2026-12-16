@@ -17,6 +17,25 @@ class FirstRunTests(unittest.TestCase):
         self.network = network.start()
         self.addCleanup(network.stop)
 
+    def test_unavailable_database_is_not_empty_history_and_recovers(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from core import database
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "later" / "history.db"
+            with patch.object(database, "DATA_FILE", path):
+                for locale in ("en", "zh-CN"):
+                    result = self.client.post("/get_history?lang=" + locale, json={"lat": 0, "lon": 0})
+                    self.assertEqual(result.status_code, 500)
+                    self.assertEqual(result.json["error_code"], "history_data_error")
+                path.parent.mkdir()
+                database.init_db()
+                result = self.client.post("/get_history", json={"lat": 0, "lon": 0})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json["history"], [])
+        self.network.assert_not_called()
+
     def test_unconfigured(self):
         html = self.client.get('/').get_data(as_text=True)
         self.assertIn('data-weather-ready="no"', html)

@@ -31,6 +31,8 @@ python3 -m venv .venv
 .venv/bin/python app.py
 ```
 
+Windows Python 3.14 下想复现本次验收的依赖组合，可将安装命令中的 requirements.txt 换成 [requirements-win-py314.lock.txt](requirements-win-py314.lock.txt)。其他环境使用常规依赖文件。
+
 打开 [http://127.0.0.1:5000](http://127.0.0.1:5000)。没有密钥时，页面显示配置帮助，不会请求定位、天气或模型。Ctrl+C 停止。
 
 ## 配置

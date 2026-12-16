@@ -31,6 +31,8 @@ python3 -m venv .venv
 .venv/bin/python app.py
 ```
 
+To reproduce the verified dependency set on Windows with Python 3.14, substitute [requirements-win-py314.lock.txt](requirements-win-py314.lock.txt) for requirements.txt in the install command. Use the regular requirements file elsewhere.
+
 Open [http://127.0.0.1:5000](http://127.0.0.1:5000). With no keys, you see setup help; the app does not request location or call either provider. Press Ctrl+C to stop.
 
 ## Configuration

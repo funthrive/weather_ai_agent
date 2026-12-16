@@ -1,3 +1,4 @@
+from contextlib import closing
 # 数据库模块：用于存储天气数据和建议记录
 
 import sqlite3
@@ -150,8 +151,7 @@ def get_weather_history(lat, lon, limit=10):
     :param limit: 返回的记录数量限制
     :return: 天气历史记录列表
     """
-    try:
-        conn = sqlite3.connect(DATA_FILE)
+    with closing(sqlite3.connect(DATA_FILE)) as conn:
         cursor = conn.cursor()
         cursor.execute('''
         SELECT id, timestamp, latitude, longitude, weather_data, alerts, source
@@ -161,28 +161,24 @@ def get_weather_history(lat, lon, limit=10):
         LIMIT ?
         ''', (lat, lon, limit))
         records = cursor.fetchall()
-        conn.close()
-        history = []
-        for record in records:
-            weather_data = json.loads(record[4])
-            zone = weather_zone(weather_data.get('timezone'))
-            observed_at = datetime.fromisoformat(record[1]).replace(tzinfo=timezone.utc)
-            local_dt_str = observed_at.astimezone(zone).strftime('%Y-%m-%d %H:%M:%S')
-            history.append({
-                'id': record[0],
-                'timestamp': local_dt_str,
-                'observed_at': observed_at.isoformat(),
-                'latitude': record[2],
-                'longitude': record[3],
-                'weather_data': weather_data,
-                'alerts': json.loads(record[5]),
-                'source': record[6],
-                'timezone': zone.zone
-            })
-        return history
-    except Exception as e:
-        print(f"[数据库] 查询天气历史记录失败: {e}")
-        return []
+    history = []
+    for record in records:
+        weather_data = json.loads(record[4])
+        zone = weather_zone(weather_data.get('timezone'))
+        observed_at = datetime.fromisoformat(record[1]).replace(tzinfo=timezone.utc)
+        local_dt_str = observed_at.astimezone(zone).strftime('%Y-%m-%d %H:%M:%S')
+        history.append({
+            'id': record[0],
+            'timestamp': local_dt_str,
+            'observed_at': observed_at.isoformat(),
+            'latitude': record[2],
+            'longitude': record[3],
+            'weather_data': weather_data,
+            'alerts': json.loads(record[5]),
+            'source': record[6],
+            'timezone': zone.zone
+        })
+    return history
 
 # 获取指定位置的建议历史记录
 def get_advice_history(lat, lon, limit=10):
@@ -193,8 +189,7 @@ def get_advice_history(lat, lon, limit=10):
     :param limit: 返回的记录数量限制
     :return: 建议历史记录列表
     """
-    try:
-        conn = sqlite3.connect(DATA_FILE)
+    with closing(sqlite3.connect(DATA_FILE)) as conn:
         cursor = conn.cursor()
         cursor.execute('''
         SELECT a.id, a.timestamp, a.advice_text, a.update_type, w.id as weather_id
@@ -205,18 +200,14 @@ def get_advice_history(lat, lon, limit=10):
         LIMIT ?
         ''', (lat, lon, limit))
         records = cursor.fetchall()
-        conn.close()
-        advice_history = []
-        for record in records:
-            advice_history.append({
-                'id': record[0],
-                'timestamp': record[1],
-                'advice_text': record[2],
-                'update_type': record[3],
-                'weather_record_id': record[4]
-            })
-        return advice_history
-    except Exception as e:
-        print(f"[数据库] 查询建议历史记录失败: {e}")
-        return []
+    advice_history = []
+    for record in records:
+        advice_history.append({
+            'id': record[0],
+            'timestamp': record[1],
+            'advice_text': record[2],
+            'update_type': record[3],
+            'weather_record_id': record[4]
+        })
+    return advice_history
 
