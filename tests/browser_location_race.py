@@ -70,6 +70,8 @@ class Fixtures:
         self.expected = defaultdict(deque)
         self.replies = []
         self.unsaved = False
+        self.record_id = None
+        self.saved_advice = []
         self.conditions = {}
         self.unexpected = []
 
@@ -100,6 +102,7 @@ class Fixtures:
     def forecast(self, lat, lon, locale):
         fail, city = self.take("weather", lat, locale=locale)
         return None if fail else {
+            "lat": lat,
             "current": {"temp": 20 + lat, "weather": [{"description": f"Fixture {city} weather"}]},
             "timezone": "UTC",
             "alerts": [{"event": f"Fixture {city} alert"}],
@@ -118,11 +121,16 @@ class Fixtures:
         return Response()
 
     def advice(self, weather, baseline, force, locale):
-        lat = weather["current"]["temp"] - 20
-        fail, city = self.take("advice", lat, baseline=baseline, locale=locale)
+        fail, city = self.take("advice", weather["lat"], weather=weather, baseline=baseline, force=force, locale=locale)
         if fail:
             raise RuntimeError("Controlled advice failure")
         return {"need_update": True, "advice": f"**Fixture {city} advice**"}
+
+    def save_weather(self, lat, *args, **kw):
+        return None if self.unsaved else self.record_id or 101 + lat
+
+    def save_advice(self, record_id, advice, update_type):
+        self.saved_advice.append((record_id, advice, update_type))
 
     def history(self, lat, lon, limit):
         fail, city = self.take("history", lat)
@@ -215,8 +223,8 @@ def pending_history_and_advice(page, f, locale):
     page.locator("#get-advice-btn").click()
     wait_started(page, old_history, old_advice)
     assert old_advice.details["baseline"] is not None
-    # An overlapping timer/manual attempt cannot race the pending request.
-    page.evaluate("Promise.all([loadAdvice(), loadWeather(true)])")
+    # A second model request cannot race the pending one.
+    page.evaluate("loadAdvice()")
     expect(page.locator("#advice-info")).to_contain_text("Fixture A advice")
 
     # Cancel editing and try again. Also try a non-cancelable geolocation callback;
@@ -267,7 +275,7 @@ def pending_history_and_advice(page, f, locale):
     new_advice = f.queue("advice", "B", hold=True)
     page.locator("#get-advice-btn").click()
     wait_started(page, new_advice)
-    assert new_advice.details == {"baseline": None, "locale": locale}
+    assert new_advice.details["baseline"] is None and new_advice.details["locale"] == locale
     new_advice.release.set()
     expect(page.locator("#advice-info")).to_contain_text("Fixture B advice")
     assert page.evaluate("window.fixture.adviceIds") == [101, 101, 102]
@@ -335,7 +343,7 @@ def advice_recovery(page, f, locale):
         expect(advice.locator("strong")).to_have_text("First advice")
         original_time = when.inner_text()
         assert original_time != "—"
-        page.clock.set_fixed_time(1893456000000)
+        page.clock.set_fixed_time(1893456000)
         page.locator("#start-scheduler-btn").click()
         tick()
         expect(status).to_have_text(previous)
@@ -435,6 +443,217 @@ def advice_recovery(page, f, locale):
         expect(when).to_have_text("—")
 
 
+
+def advice_and_significant_weather(page, f, locale):
+    f.queue("weather", "A")
+    f.queue("place", "A")
+    choose(page, "A")
+    expect(page.locator("#weather-info")).to_contain_text("Fixture A weather")
+    weather = page.locator("#refresh-weather-btn")
+    button = page.locator("#get-advice-btn")
+    advice = page.locator("#advice-info")
+    alerts = page.locator("#alerts-info")
+    when = page.locator("#advice-update-time")
+    changed = STRINGS[locale]["advice_changed"]
+    pending = f.queue("advice", "A", hold=True)
+    button.click()
+    wait_started(page, pending)
+
+    # Refresh from the UI, before the advice server has responded.
+    f.record_id = 102
+    f.conditions["alerts"] = [{"event": "New warning"}]
+    f.queue("weather", "A")
+    expect(weather).to_be_enabled()
+    weather.click()
+    expect(alerts).to_have_text("New warning")
+    expect(advice).to_have_text(changed)
+    expect(button).to_be_disabled()
+    expect(when).to_have_text("—")
+    assert pending.details["weather"]["alerts"] == [{"event": "Fixture A alert"}]
+    pending.release.set()
+    expect(button).to_be_enabled()
+    expect(advice).to_have_text(changed)
+    expect(alerts).to_have_text("New warning")
+    expect(when).to_have_text("—")
+    assert f.saved_advice == [(101, "**Fixture A advice**", "forced")]
+    assert page.evaluate("window.fixture.adviceIds") == [101]
+
+    # A deliberate retry uses the new forecast and record, not A.
+    retry = f.queue("advice", "A")
+    button.click()
+    expect(advice).to_have_text("Fixture A advice")
+    assert retry.details["weather"]["alerts"] == [{"event": "New warning"}]
+    assert retry.details["baseline"] is None
+    assert f.saved_advice[-1][0] == 102
+    expect(when).not_to_have_text("—")
+
+    # Exercise the interval itself; no manual call to scheduledUpdate here.
+    page.clock.install()
+    page.locator("#start-scheduler-btn").click()
+    interval = int(page.locator("#update-interval").input_value()) * 1000
+    pending = f.queue("advice", "A", hold=True, failure=True)
+    button.click()
+    wait_started(page, pending)
+    f.record_id = 103
+    f.conditions["alerts"] = []
+    f.queue("weather", "A")
+    page.clock.fast_forward(interval)
+    expect(page.locator("#alerts-card")).to_be_hidden()
+    expect(page.locator("#last-auto-update")).not_to_have_text("—")
+    expect(advice).to_have_text(changed)
+    expect(button).to_be_disabled()
+    pending.release.set()
+    expect(button).to_be_enabled()
+    expect(advice).to_have_text(changed)  # a late failure must not replace this either
+    expect(when).to_have_text("—")
+    assert page.evaluate("window.fixture.adviceIds") == [101, 102, 102]
+    assert len(f.saved_advice) == 2
+
+
+def advice_and_equivalent_weather(page, f, locale):
+    # A same-condition refresh can change the record, pressure/temperature a
+    # little, and order of distinct active warnings without invalidating advice.
+    f.conditions["alerts"] = [{"event": "Watch 1"}, {"event": "Watch 2"}]
+    f.queue("weather", "A")
+    f.queue("place", "A")
+    choose(page, "A")
+    expect(page.locator("#weather-info")).to_contain_text("Fixture A weather")
+    button = page.locator("#get-advice-btn")
+    advice = page.locator("#advice-info")
+    when = page.locator("#advice-update-time")
+    f.queue("advice", "A")
+    button.click()
+    expect(advice).to_have_text("Fixture A advice")
+    prior_time = when.inner_text()
+    assert prior_time != "—"
+    page.clock.set_fixed_time(1893456000)
+    pending = f.queue("advice", "A", hold=True)
+    button.click()
+    wait_started(page, pending)
+    f.record_id = 102
+    f.conditions.update(
+        current={"temp": 20.2, "pressure": 1014, "weather": [{"description": "Fixture A weather"}]},
+        alerts=[{"event": "Watch 2", "irrelevant_metadata": 1}, {"event": "Watch 1"}],
+    )
+    f.queue("weather", "A")
+    page.locator("#refresh-weather-btn").click()
+    expect(page.locator("#weather-info")).to_contain_text("20.2 °C")
+    expect(advice).to_have_text("Fixture A advice")
+    expect(when).to_have_text(prior_time)
+    pending.release.set()
+    expect(button).to_be_enabled()
+    expect(when).not_to_have_text(prior_time)
+    assert f.saved_advice[-1][0] == 101
+
+    # Next comparison receives A as the advice baseline, despite newer B.
+    # This response may finish before or after the pending weather refresh.
+    pending = f.queue("advice", "A", hold=True)
+    page.locator("#start-scheduler-btn").click()
+    f.record_id = 103
+    f.queue("weather", "A")
+    page.evaluate("window.firstTick = scheduledUpdate(); void 0")
+    wait_started(page, pending)
+    assert pending.details["baseline"]["current"]["temp"] == 20
+    assert pending.details["weather"]["current"]["temp"] == 20.2
+    expect(page.locator("#advice-update-type")).to_have_text(STRINGS[locale]["manual_update"])
+    overlapping_weather = f.queue("weather", "A", hold=True)
+    f.record_id = 104
+    page.evaluate("window.nextTick = scheduledUpdate(); void 0")
+    wait_started(page, overlapping_weather)
+    pending.release.set()
+    page.evaluate("window.firstTick")
+    assert f.saved_advice[-1][0] == 103
+    overlapping_weather.release.set()
+    page.evaluate("window.nextTick")
+    expect(button).to_be_enabled()
+    expect(page.locator("#advice-update-type")).to_have_text(STRINGS[locale]["auto_update"])
+    assert page.evaluate("window.fixture.adviceIds") == [101, 101, 103]
+
+    # Stop while weather is still in flight: keep its data, but don't start AI.
+    final_weather = f.queue("weather", "A", hold=True)
+    page.evaluate("window.lastTick = scheduledUpdate(); void 0")
+    wait_started(page, final_weather)
+    page.locator("#stop-scheduler-btn").click()
+    final_weather.release.set()
+    page.evaluate("window.lastTick")
+    expect(page.locator("#scheduler-status")).to_have_text(STRINGS[locale]["auto_off"])
+    expect(button).to_be_enabled()
+    assert page.evaluate("window.fixture.adviceIds") == [101, 101, 103]
+
+
+def late_advice_alert_boundary(page, f, locale):
+    # An alert can expire before the reply even when the provider data is cached.
+    page.clock.set_fixed_time(1893456000)
+    f.conditions["alerts"] = [{"event": "Brief alert", "start": 1893455800, "end": 1893456010}]
+    f.queue("weather", "A")
+    f.queue("place", "A")
+    choose(page, "A")
+    expect(page.locator("#alerts-info")).to_contain_text("Brief alert")
+    pending = f.queue("advice", "A", hold=True)
+    button = page.locator("#get-advice-btn")
+    button.click()
+    wait_started(page, pending)
+    page.clock.set_fixed_time(1893456011)
+    pending.release.set()
+    expect(button).to_be_enabled()
+    expect(page.locator("#advice-info")).to_have_text(STRINGS[locale]["advice_changed"])
+    expect(page.locator("#advice-update-time")).to_have_text("—")
+    expect(page.locator("#alerts-info")).to_contain_text("Brief alert")
+    assert page.evaluate("window.fixture.adviceIds") == [101]
+
+
+def advice_and_weather_outage(page, f, locale):
+    f.queue("weather", "A")
+    f.queue("place", "A")
+    choose(page, "A")
+    expect(page.locator("#weather-info")).to_contain_text("Fixture A weather")
+    button = page.locator("#get-advice-btn")
+    pending = f.queue("advice", "A", hold=True)
+    button.click()
+    wait_started(page, pending)
+    f.queue("weather", "A", failure=True)
+    page.locator("#refresh-weather-btn").click()
+    expect(page.locator("#advice-info")).to_have_text(STRINGS[locale]["advice_weather_missing"])
+    pending.release.set()
+    completed(page, "/get_advice:A")
+    expect(button).to_be_disabled()
+    expect(page.locator("#advice-update-time")).to_have_text("—")
+
+    # New forecast and an explicit retry recover without auto-generating.
+    f.record_id = 102
+    f.queue("weather", "A")
+    page.locator("#refresh-weather-btn").click()
+    expect(button).to_be_enabled()
+    assert page.evaluate("window.fixture.adviceIds") == [101]
+    f.queue("advice", "A")
+    button.click()
+    expect(page.locator("#advice-info")).to_have_text("Fixture A advice")
+    assert f.saved_advice[-1][0] == 102
+
+
+def advice_and_language_switch(page, f, locale):
+    f.queue("weather", "A")
+    f.queue("place", "A")
+    choose(page, "A")
+    expect(page.locator("#weather-info")).to_contain_text("Fixture A weather")
+    pending = f.queue("advice", "A", hold=True)
+    page.locator("#get-advice-btn").click()
+    wait_started(page, pending)
+    change_language(page, locale)
+    pending.release.set()
+    expect(page.locator("#advice-info")).to_have_text(
+        STRINGS["zh-CN" if locale == "en" else "en"]["ai_info"]
+    )
+    assert page.evaluate("window.fixture.requested") == []
+
+
+def change_language(page, from_locale):
+    target = "中文" if from_locale == "en" else "English"
+    with page.expect_navigation():
+        page.get_by_role("link", name=target, exact=True).click()
+    page.wait_for_load_state("networkidle")
+
+
 def main(channel):
     os.environ.update(OWM_API_KEY="", DEEPSEEK_API_KEY="")
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -455,7 +674,10 @@ def main(channel):
                 browser = p.chromium.launch(channel=channel, headless=True)
                 for locale in ("en", "zh-CN"):
                     for case in (pending_weather_and_place, obsolete_failures, pending_history_and_advice,
-                                 scheduled_switch, unsaved_weather, advice_recovery):
+                                 scheduled_switch, unsaved_weather, advice_recovery,
+                                 advice_and_significant_weather, advice_and_equivalent_weather,
+                                 late_advice_alert_boundary, advice_and_weather_outage,
+                                 advice_and_language_switch):
                         f = Fixtures()
                         context = browser.new_context(locale=locale, service_workers="block",
                                                       viewport={"width": 320 if locale == "en" else 390, "height": 852})
@@ -476,16 +698,12 @@ def main(channel):
                         with patch.multiple(
                             app, get_weather_data=f.forecast, get_ai_advice=f.advice,
                             get_weather_history=f.history, get_advice_history=lambda *args: [],
-                            save_weather_record=lambda lat, *args, **kw: None if f.unsaved else 101 + lat,
-                            save_advice_record=lambda *args, **kw: None,
+                            save_weather_record=f.save_weather, save_advice_record=f.save_advice,
                         ), patch.object(app.requests, "get", side_effect=f.place):
                             try:
                                 assert page.goto(origin).status == 200
                                 case(page, f, locale)
-                                target = "中文" if locale == "en" else "English"
-                                with page.expect_navigation():
-                                    page.get_by_role("link", name=target, exact=True).click()
-                                page.wait_for_load_state("networkidle")
+                                change_language(page, page.locator("html").get_attribute("lang"))
                                 assert page.evaluate("window.fixture.requested") == []
                                 expect(page.locator("#manual-location")).to_be_visible()
                                 expect(page.locator("#get-advice-btn")).to_be_disabled()

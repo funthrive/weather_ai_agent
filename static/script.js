@@ -22,9 +22,9 @@ function apiPath(path) {
 }
 
 function refreshControls() {
-    const busy = locationChoice?.updating || locationChoice?.advising;
-    $('refresh-weather-btn').disabled = !locationChoice || busy;
-    $('get-advice-btn').disabled = !aiReady || !locationChoice?.weather || busy;
+    $('refresh-weather-btn').disabled = !locationChoice || locationChoice.updating;
+    $('get-advice-btn').disabled = !aiReady || !locationChoice?.forecast ||
+        locationChoice.updating || Boolean(locationChoice.adviceRequest);
     $('start-scheduler-btn').disabled = !locationChoice || timer !== null;
     $('stop-scheduler-btn').disabled = timer === null;
     $('set-interval-btn').disabled = !weatherReady;
@@ -52,7 +52,7 @@ async function requestJSON(selection, path, body) {
     return data;
 }
 
-function dateTime(date, timeZone = locationChoice?.zone ?? 'UTC') {
+function dateTime(date, timeZone = locationChoice?.forecast?.zone ?? 'UTC') {
     const options = { timeZone, year: 'numeric', month: 'short', day: '2-digit',
         hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short' };
     if (!Number.isFinite(date.valueOf())) return '—';
@@ -82,15 +82,31 @@ function adviceFailed(selection, message) {
     else resetAdvice(selection, message);
 }
 
-// Never show the previous recommendation through an alert change, or through
-// clear shifts in conditions while the model is unavailable or still deciding.
-function adviceIsOutdated(previous, next) {
-    if (JSON.stringify(previous.alerts ?? []) !== JSON.stringify(next.alerts ?? [])) return true;
+function weatherAlerts(weather) {
+    return Array.isArray(weather.alerts) ? weather.alerts.filter(alert => alert?.event) : [];
+}
+
+function alertIdentity(weather) {
+    return JSON.stringify(weatherAlerts(weather).map(alert => JSON.stringify([
+        alert.sender_name ?? '', alert.event, alert.start ?? null, alert.end ?? null,
+        alert.description ?? '',
+    ])).sort());
+}
+
+// Compare advice inputs, not record IDs: harmless refreshes also create records.
+function adviceIsOutdated(basis, forecast) {
+    const previous = basis.forecast.weather;
+    const next = forecast.weather;
+    if (alertIdentity(previous) !== alertIdentity(next)) return true;
     const before = previous.current;
     const now = next.current;
-    // Some feeds keep an alert in the list after its validity window changes.
-    const crossed = time => Number.isFinite(time) && before.dt < time && time <= now.dt;
-    if (Array.isArray(next.alerts) && next.alerts.some(alert => crossed(alert?.start) || crossed(alert?.end))) return true;
+    // Provider observations can stay unchanged across an alert's start or end.
+    const received = Date.now();
+    const crossed = time => Number.isFinite(time) && (
+        (before.dt < time && time <= now.dt) ||
+        (basis.startedAt < time * 1000 && time * 1000 <= received)
+    );
+    if (weatherAlerts(next).some(alert => crossed(alert.start) || crossed(alert.end))) return true;
     const delta = key => Number.isFinite(now[key]) && Number.isFinite(before[key])
         ? Math.abs(now[key] - before[key]) : 0;
     const wind = delta('wind_deg') % 360;
@@ -100,14 +116,18 @@ function adviceIsOutdated(previous, next) {
         Math.min(wind, 360 - wind) > 45 || delta('humidity') > 20;
 }
 
-function displayWeather(selection, data, automatic) {
-    const current = data.weather.current;
-    selection.zone = data.timezone;
-    selection.weather = data.weather;
-    selection.recordId = data.record_id;
-    if (selection.adviceBaseline && adviceIsOutdated(selection.adviceBaseline, selection.weather)) {
+function invalidateAdvice(selection, forecast) {
+    const { adviceRequest, adviceBaseline } = selection;
+    if (adviceRequest && adviceIsOutdated(adviceRequest, forecast)) adviceRequest.obsolete = true;
+    if (adviceBaseline ? adviceIsOutdated(adviceBaseline, forecast) : adviceRequest?.obsolete) {
         resetAdvice(selection, t('advice_changed'));
     }
+}
+
+function displayWeather(selection, data, automatic) {
+    const current = data.weather.current;
+    selection.forecast = { weather: data.weather, recordId: data.record_id, zone: data.timezone };
+    invalidateAdvice(selection, selection.forecast);
 
     const info = $('weather-info');
     info.replaceChildren();
@@ -118,7 +138,7 @@ function displayWeather(selection, data, automatic) {
         ['conditions', current.weather?.[0]?.description || '—'],
         ['wind', number(current.wind_speed, ' m/s', 1)],
         ['pressure', number(current.pressure, ' hPa', 1)],
-        ['timezone', selection.zone],
+        ['timezone', selection.forecast.zone],
     ];
     for (const [key, value] of fields) {
         const row = document.createElement('div');
@@ -146,7 +166,7 @@ function clearAlerts() {
 
 async function loadWeather(automatic = false) {
     const selection = locationChoice;
-    if (!selection || selection.updating || selection.advising) return false;
+    if (!selection || selection.updating) return false;
     selection.updating = true;
     refreshControls();
     text('weather-info', t('weather_pending'));
@@ -159,9 +179,9 @@ async function loadWeather(automatic = false) {
         return true;
     } catch (error) {
         if (selection !== locationChoice) return false;
-        selection.weather = null;
-        selection.recordId = null;
+        selection.forecast = null;
         if (selection.adviceBaseline) text('advice-status', t('advice_previous'));
+        else if (selection.adviceRequest) resetAdvice(selection, t('advice_weather_missing'));
         text('weather-info', t('weather_failed', { detail: error.message }));
         text('update-source', '—');
         text('last-update', '—');
@@ -205,13 +225,11 @@ function chooseLocation(lat, lon, sourceKey) {
         sourceKey,
         controller: new AbortController(),
         selectedAt: new Date(),
-        zone: 'UTC',
-        weather: null,
-        recordId: null,
+        forecast: null,
         adviceBaseline: null,
+        adviceRequest: null,
         historyRequest: 0,
         updating: false,
-        advising: false,
     };
     locationChoice = selection;
     previous?.controller.abort();
@@ -306,23 +324,31 @@ function showMarkdown(value) {
 
 async function loadAdvice(forceUpdate = true) {
     const selection = locationChoice;
-    if (!aiReady || !selection?.weather || selection.updating || selection.advising) return;
-    selection.advising = true;
+    if (!aiReady || !selection?.forecast || selection.updating || selection.adviceRequest) return;
+    invalidateAdvice(selection, selection.forecast);
+    const forecast = selection.forecast;
+    const request = { forecast, startedAt: Date.now(), obsolete: false };
+    selection.adviceRequest = request;
+    const applies = () => {
+        if (selection !== locationChoice || !selection.forecast) return false;
+        invalidateAdvice(selection, selection.forecast);
+        return !request.obsolete;
+    };
     refreshControls();
     text('get-advice-btn', t('generating_button'));
     if (!selection.adviceBaseline) text('advice-info', t('advice_pending'));
     try {
         const data = await requestJSON(selection, '/get_advice', {
-            weather_data: selection.weather, last_update_weather_data: selection.adviceBaseline,
-            record_id: selection.recordId, force_update: forceUpdate,
+            weather_data: forecast.weather, last_update_weather_data: selection.adviceBaseline?.forecast.weather ?? null,
+            record_id: forecast.recordId, force_update: forceUpdate,
         });
-        if (selection !== locationChoice) return;
+        if (!applies()) return;
         if (data.need_update === true && typeof data.advice === 'string' && data.advice.trim()) {
             showMarkdown(data.advice);
             text('advice-status', '');
             text('advice-update-type', t(forceUpdate ? 'manual_update' : 'auto_update'));
-            text('advice-update-time', dateTime(new Date()));
-            selection.adviceBaseline = selection.weather;
+            text('advice-update-time', dateTime(new Date(), forecast.zone));
+            selection.adviceBaseline = request;
         } else if (data.discard_previous) {
             resetAdvice(selection, data.advice || t('advice_missing'));
         } else if (!forceUpdate && selection.adviceBaseline && data.need_update === false && data.advice === '') {
@@ -332,11 +358,10 @@ async function loadAdvice(forceUpdate = true) {
             adviceFailed(selection, data.advice || t('advice_missing'));
         }
     } catch (error) {
-        if (selection !== locationChoice) return;
-        adviceFailed(selection, t('advice_failed', { detail: error.message }));
+        if (applies()) adviceFailed(selection, t('advice_failed', { detail: error.message }));
     } finally {
         if (selection === locationChoice) {
-            selection.advising = false;
+            selection.adviceRequest = null;
             text('get-advice-btn', t('get_advice'));
             refreshControls();
         }
@@ -346,9 +371,12 @@ async function loadAdvice(forceUpdate = true) {
 async function scheduledUpdate() {
     const selection = locationChoice;
     const active = timer;
+    const adviceWasRunning = Boolean(selection?.adviceRequest);
     if (active === null || !await loadWeather(true) || timer !== active || selection !== locationChoice) return;
     text('last-auto-update', dateTime(new Date()));
-    if (aiReady) await loadAdvice(false);
+    // A tick that overlapped an AI request refreshes weather only, even if AI
+    // finishes before the fetch. Do not queue an extra model request.
+    if (aiReady && !adviceWasRunning) await loadAdvice(false);
 }
 
 function readInterval() {
