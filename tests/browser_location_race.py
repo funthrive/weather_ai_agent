@@ -70,6 +70,7 @@ class Fixtures:
         self.expected = defaultdict(deque)
         self.replies = []
         self.unsaved = False
+        self.conditions = {}
         self.unexpected = []
 
     def queue(self, kind, city, hold=False, failure=False):
@@ -102,6 +103,7 @@ class Fixtures:
             "current": {"temp": 20 + lat, "weather": [{"description": f"Fixture {city} weather"}]},
             "timezone": "UTC",
             "alerts": [{"event": f"Fixture {city} alert"}],
+            **self.conditions,
         }
 
     def place(self, _url, *, params, timeout):
@@ -213,6 +215,9 @@ def pending_history_and_advice(page, f, locale):
     page.locator("#get-advice-btn").click()
     wait_started(page, old_history, old_advice)
     assert old_advice.details["baseline"] is not None
+    # An overlapping timer/manual attempt cannot race the pending request.
+    page.evaluate("Promise.all([loadAdvice(), loadWeather(true)])")
+    expect(page.locator("#advice-info")).to_contain_text("Fixture A advice")
 
     # Cancel editing and try again. Also try a non-cancelable geolocation callback;
     # it must not win over the manual choice below.
@@ -303,6 +308,133 @@ def scheduled_switch(page, f, locale):
     not_a(page)
 
 
+def advice_recovery(page, f, locale):
+    # Exercise the real advisor, stubbing only its upstream model responses.
+    from core.ai_advisor import get_ai_advice
+
+    f.queue("weather", "A")
+    f.queue("place", "A")
+    choose(page, "A")
+    expect(page.locator("#weather-info")).to_contain_text("Fixture A weather")
+    advice = page.locator("#advice-info")
+    status = page.locator("#advice-status")
+    when = page.locator("#advice-update-time")
+    source = page.locator("#advice-update-type")
+    button = page.locator("#get-advice-btn")
+    previous = STRINGS[locale]["advice_previous"]
+    unchanged = json.dumps({"need_update": False, "reasons": ""})
+    changed = json.dumps({"need_update": True, "reasons": "New conditions"})
+
+    def tick():
+        f.queue("weather", "A")
+        page.evaluate("scheduledUpdate()")
+
+    with patch("app.get_ai_advice", get_ai_advice), patch("core.ai_advisor._call_api") as model:
+        model.side_effect = ["**First advice**", None, unchanged]
+        button.click()
+        expect(advice.locator("strong")).to_have_text("First advice")
+        original_time = when.inner_text()
+        assert original_time != "—"
+        page.clock.set_fixed_time(1893456000000)
+        page.locator("#start-scheduler-btn").click()
+        tick()
+        expect(status).to_have_text(previous)
+        expect(advice.locator("strong")).to_have_text("First advice")
+        expect(when).to_have_text(original_time)
+        expect(page.locator("#alerts-info")).to_contain_text("Fixture A alert")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        tick()
+        expect(status).to_be_empty()
+        expect(when).to_have_text(original_time)
+        expect(source).to_have_text(STRINGS[locale]["manual_update"])
+        expect(advice.locator("strong")).to_have_text("First advice")
+        assert model.call_count == 3  # no extra generation to recover
+
+        # A weather outage should not make another model call or erase the advice.
+        f.queue("weather", "A", failure=True)
+        page.evaluate("scheduledUpdate()")
+        expect(status).to_have_text(previous)
+        expect(when).to_have_text(original_time)
+        expect(button).to_be_disabled()
+        assert model.call_count == 3
+        model.side_effect = [unchanged]
+        tick()
+        expect(status).to_be_empty()
+        expect(when).to_have_text(original_time)
+        expect(advice.locator("strong")).to_have_text("First advice")
+
+        # An HTTP error and a manual retry must not clobber the last good value.
+        model.side_effect = [RuntimeError("fixture"), None, "Manual retry", changed, "Updated"]
+        tick()
+        expect(status).to_have_text(previous)
+        button.click()
+        expect(button).to_be_enabled()
+        expect(status).to_have_text(previous)
+        expect(advice).to_have_text("First advice")
+        expect(when).to_have_text(original_time)
+        button.click()
+        expect(advice).to_have_text("Manual retry")
+        expect(when).not_to_have_text(original_time)
+        expect(status).to_be_empty()
+        tick()
+        expect(advice).to_have_text("Updated")
+        expect(source).to_have_text(STRINGS[locale]["auto_update"])
+
+        # If a change was confirmed but generation failed, old advice is unsafe.
+        model.side_effect = [changed, None, "Recovered"]
+        tick()
+        expect(when).to_have_text("—")
+        expect(advice).to_have_text(STRINGS[locale]["advice_unavailable"])
+        expect(status).to_be_empty()
+        tick()
+        expect(advice).to_have_text("Recovered")
+
+        # New and withdrawn alerts invalidate old advice even before comparison.
+        model.side_effect = [None, "Severe weather", None, "Clear skies", None]
+        f.conditions["alerts"] = [{"event": "New warning"}]
+        tick()
+        expect(page.locator("#alerts-info")).to_have_text("New warning")
+        expect(advice).to_have_text(STRINGS[locale]["advice_unavailable"])
+        expect(when).to_have_text("—")
+        tick()
+        expect(advice).to_have_text("Severe weather")
+        f.conditions["alerts"] = []
+        tick()
+        expect(page.locator("#alerts-card")).to_be_hidden()
+        expect(advice).to_have_text(STRINGS[locale]["advice_unavailable"])
+        tick()
+        expect(advice).to_have_text("Clear skies")
+        f.conditions["current"] = {"temp": 35, "weather": [{"description": "Fixture A weather"}]}
+        tick()
+        expect(page.locator("#weather-info")).to_contain_text("35 °C")
+        expect(advice).to_have_text(STRINGS[locale]["advice_unavailable"])
+        expect(when).to_have_text("—")
+
+        # An alert can expire even if the provider keeps its original payload.
+        model.side_effect = ["Active advisory", None]
+        f.conditions["alerts"] = [{"event": "Fixture window", "start": 50, "end": 150}]
+        f.conditions["current"]["dt"] = 100
+        tick()
+        expect(advice).to_have_text("Active advisory")
+        f.conditions["current"]["dt"] = 151
+        tick()
+        expect(advice).to_have_text(STRINGS[locale]["advice_unavailable"])
+        expect(page.locator("#alerts-info")).to_contain_text("Fixture window")
+
+        f.conditions.clear()
+        model.side_effect = ["Prior advice", None]
+        tick()
+        tick()
+        expect(status).to_have_text(previous)
+        f.queue("weather", "B")
+        f.queue("place", "B")
+        choose(page, "B")
+        expect(page.locator("#weather-info")).to_contain_text("Fixture B weather")
+        expect(status).to_be_empty()
+        expect(advice).to_have_text(STRINGS[locale]["ai_info"])
+        expect(when).to_have_text("—")
+
+
 def main(channel):
     os.environ.update(OWM_API_KEY="", DEEPSEEK_API_KEY="")
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -322,7 +454,8 @@ def main(channel):
             ) as external:
                 browser = p.chromium.launch(channel=channel, headless=True)
                 for locale in ("en", "zh-CN"):
-                    for case in (pending_weather_and_place, obsolete_failures, pending_history_and_advice, scheduled_switch, unsaved_weather):
+                    for case in (pending_weather_and_place, obsolete_failures, pending_history_and_advice,
+                                 scheduled_switch, unsaved_weather, advice_recovery):
                         f = Fixtures()
                         context = browser.new_context(locale=locale, service_workers="block",
                                                       viewport={"width": 320 if locale == "en" else 390, "height": 852})
@@ -356,6 +489,8 @@ def main(channel):
                                 assert page.evaluate("window.fixture.requested") == []
                                 expect(page.locator("#manual-location")).to_be_visible()
                                 expect(page.locator("#get-advice-btn")).to_be_disabled()
+                                expect(page.locator("#advice-status")).to_be_empty()
+                                expect(page.locator("#advice-update-time")).to_have_text("—")
                                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                                 assert not errors and not outside, (errors, outside)
                                 f.verify()

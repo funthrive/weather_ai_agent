@@ -127,7 +127,8 @@ def get_advice():
         need_update = result.get("need_update")
         if need_update and type(record_id) is int and record_id > 0 and advice:
             save_advice_record(record_id, advice, update_type="forced" if force_update else "auto")
-        return jsonify(success=True, advice=advice, need_update=need_update)
+        return jsonify(success=True, advice=advice, need_update=need_update,
+                       discard_previous=result.get("discard_previous", False))
     except Exception:
         return error("advice_unavailable", 502)
 

@@ -377,6 +377,17 @@ section:hover {
 }
 
 /* Markdown内容美化（建议区域） */
+#advice-status:not(:empty) {
+    margin-bottom: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    color: #714500;
+    background: #fff3d9;
+    border-radius: 6px;
+    font-size: 0.92rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
 #advice-info h1,
 #advice-info h2,
 #advice-info h3,

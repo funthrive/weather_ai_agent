@@ -68,11 +68,46 @@ function number(value, unit, digits) {
     return new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value) + unit;
 }
 
+function resetAdvice(selection, message) {
+    selection.adviceBaseline = null;
+    text('advice-status', '');
+    text('advice-info', message);
+    text('advice-update-type', '—');
+    text('advice-update-time', '—');
+}
+
+function adviceFailed(selection, message) {
+    // Keep the rendered Markdown and its generation time together, not the error.
+    if (selection.adviceBaseline) text('advice-status', t('advice_previous'));
+    else resetAdvice(selection, message);
+}
+
+// Never show the previous recommendation through an alert change, or through
+// clear shifts in conditions while the model is unavailable or still deciding.
+function adviceIsOutdated(previous, next) {
+    if (JSON.stringify(previous.alerts ?? []) !== JSON.stringify(next.alerts ?? [])) return true;
+    const before = previous.current;
+    const now = next.current;
+    // Some feeds keep an alert in the list after its validity window changes.
+    const crossed = time => Number.isFinite(time) && before.dt < time && time <= now.dt;
+    if (Array.isArray(next.alerts) && next.alerts.some(alert => crossed(alert?.start) || crossed(alert?.end))) return true;
+    const delta = key => Number.isFinite(now[key]) && Number.isFinite(before[key])
+        ? Math.abs(now[key] - before[key]) : 0;
+    const wind = delta('wind_deg') % 360;
+    const condition = current => current.weather?.[0]?.id ?? current.weather?.[0]?.description;
+    return condition(before) !== condition(now) ||
+        delta('temp') > 3 || delta('feels_like') > 3 || delta('wind_speed') > 5 ||
+        Math.min(wind, 360 - wind) > 45 || delta('humidity') > 20;
+}
+
 function displayWeather(selection, data, automatic) {
     const current = data.weather.current;
     selection.zone = data.timezone;
     selection.weather = data.weather;
     selection.recordId = data.record_id;
+    if (selection.adviceBaseline && adviceIsOutdated(selection.adviceBaseline, selection.weather)) {
+        resetAdvice(selection, t('advice_changed'));
+    }
 
     const info = $('weather-info');
     info.replaceChildren();
@@ -126,6 +161,7 @@ async function loadWeather(automatic = false) {
         if (selection !== locationChoice) return false;
         selection.weather = null;
         selection.recordId = null;
+        if (selection.adviceBaseline) text('advice-status', t('advice_previous'));
         text('weather-info', t('weather_failed', { detail: error.message }));
         text('update-source', '—');
         text('last-update', '—');
@@ -186,11 +222,10 @@ function chooseLocation(lat, lon, sourceKey) {
     text('location-note', t('location_city_pending', { source }));
     text('current-location', t('location_coordinates', { lat: number(lat, '', 4), lon: number(lon, '', 4) }));
     text('location-city', '—');
-    for (const id of ['location-time', 'last-update', 'update-source', 'last-auto-update',
-        'advice-update-type', 'advice-update-time']) text(id, '—');
+    for (const id of ['location-time', 'last-update', 'update-source', 'last-auto-update']) text(id, '—');
     clearAlerts();
     text('get-advice-btn', t('get_advice'));
-    text('advice-info', t(aiReady ? 'ai_info' : 'ai_setup'));
+    resetAdvice(selection, t(aiReady ? 'ai_info' : 'ai_setup'));
     text('history-info', t('loading'));
     void loadWeather();
     void loadPlace(selection, source);
@@ -275,28 +310,30 @@ async function loadAdvice(forceUpdate = true) {
     selection.advising = true;
     refreshControls();
     text('get-advice-btn', t('generating_button'));
-    if (forceUpdate) text('advice-info', t('advice_pending'));
+    if (!selection.adviceBaseline) text('advice-info', t('advice_pending'));
     try {
         const data = await requestJSON(selection, '/get_advice', {
             weather_data: selection.weather, last_update_weather_data: selection.adviceBaseline,
             record_id: selection.recordId, force_update: forceUpdate,
         });
         if (selection !== locationChoice) return;
-        if (data.need_update && data.advice) {
+        if (data.need_update === true && typeof data.advice === 'string' && data.advice.trim()) {
             showMarkdown(data.advice);
+            text('advice-status', '');
             text('advice-update-type', t(forceUpdate ? 'manual_update' : 'auto_update'));
             text('advice-update-time', dateTime(new Date()));
             selection.adviceBaseline = selection.weather;
-        } else if (data.advice || forceUpdate) {
-            text('advice-info', data.advice || t('advice_missing'));
-            text('advice-update-type', '—');
-            text('advice-update-time', '—');
+        } else if (data.discard_previous) {
+            resetAdvice(selection, data.advice || t('advice_missing'));
+        } else if (!forceUpdate && selection.adviceBaseline && data.need_update === false && data.advice === '') {
+            // A successful "unchanged" check is not a new generation.
+            text('advice-status', '');
+        } else {
+            adviceFailed(selection, data.advice || t('advice_missing'));
         }
     } catch (error) {
         if (selection !== locationChoice) return;
-        text('advice-info', t('advice_failed', { detail: error.message }));
-        text('advice-update-type', '—');
-        text('advice-update-time', '—');
+        adviceFailed(selection, t('advice_failed', { detail: error.message }));
     } finally {
         if (selection === locationChoice) {
             selection.advising = false;

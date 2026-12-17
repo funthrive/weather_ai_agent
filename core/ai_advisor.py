@@ -94,5 +94,7 @@ def get_ai_advice(current_weather_data, last_update_weather_data=None, force_upd
         doc["change"] = reasons
     advice = _call_api(ADVISOR + "\n" + LANGUAGE[locale], doc)
     if not advice or not advice.strip():
-        return skip("advice_unavailable")
+        # A successful comparison may invalidate the previous advice even if
+        # the follow-up generation fails. The client must not present it as current.
+        return {**skip("advice_unavailable"), "discard_previous": reasons is not None}
     return {"advice": advice, "need_update": True}

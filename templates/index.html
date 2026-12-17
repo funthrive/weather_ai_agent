@@ -67,6 +67,7 @@
             <span class="update-badge">{{ t('ai_on' if ai_ready else 'ai_optional') }}</span>
         </div>
         <div class="card-content">
+            <p id="advice-status" role="status"></p>
             <div id="advice-info" role="status">{{ t('ai_info' if ai_ready else 'ai_setup') }}</div>
             <div class="metadata">
                 <span>{{ t('update_type') }}: <span id="advice-update-type">—</span></span>
