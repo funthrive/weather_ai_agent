@@ -93,6 +93,61 @@ function alertIdentity(weather) {
     ])).sort());
 }
 
+const HOUR_SECONDS = 3600;
+const hasPrecipitationValue = value => Number.isFinite(value) && value >= 0;
+
+function nearTermSamples(rows, from, hourly = false) {
+    // OpenWeather timestamps are Unix seconds; hourly rows can start before
+    // now and still describe the current hour. Never pair rows by position.
+    return new Map((Array.isArray(rows) ? rows : [])
+        .filter(row => Number.isFinite(row?.dt) && row.dt < from + HOUR_SECONDS &&
+            (hourly ? row.dt + HOUR_SECONDS > from : row.dt >= from))
+        .map(row => [row.dt, row]));
+}
+
+function forecastPhase(row) {
+    const ids = Array.isArray(row?.weather) ? row.weather.map(item => item?.id) : [];
+    if (ids.some(id => Number.isInteger(id) && (id >= 200 && id < 300 || id >= 500 && id < 700))) return 'wet';
+    if (ids.length && ids.every(id => Number.isInteger(id) && id >= 800 && id <= 804)) return 'dry';
+    return null;
+}
+
+function hourlyPrecipitationChanged(old, next) {
+    const changedRate = (a, b) => hasPrecipitationValue(a) && hasPrecipitationValue(b) && Math.abs(a - b) >= 1;
+    const becameLikely = (a, b) => hasPrecipitationValue(a) && hasPrecipitationValue(b) &&
+        a <= 0.2 && b >= 0.7 && b <= 1;
+    const oldPhase = forecastPhase(old);
+    const newPhase = forecastPhase(next);
+    return becameLikely(old.pop, next.pop) || becameLikely(next.pop, old.pop) ||
+        changedRate(old.rain?.['1h'], next.rain?.['1h']) ||
+        changedRate(old.snow?.['1h'], next.snow?.['1h']) ||
+        (oldPhase !== null && newPhase !== null && oldPhase !== newPhase);
+}
+
+function nearTermPrecipitationChanged(previous, next, received) {
+    const now = Math.max(received / 1000, Number.isFinite(next.current.dt) ? next.current.dt : 0);
+    const priorHours = nearTermSamples(previous.hourly, now, true);
+    for (const [at, row] of nearTermSamples(next.hourly, now, true)) {
+        if (priorHours.has(at) && hourlyPrecipitationChanged(priorHours.get(at), row)) return true;
+    }
+
+    const priorMinutes = nearTermSamples(previous.minutely, now);
+    const minutes = [...nearTermSamples(next.minutely, now)].sort(([a], [b]) => a - b);
+    let count = 0, lastAt = 0, lastDirection = 0;
+    for (const [at, row] of minutes) {
+        const a = priorMinutes.get(at)?.precipitation, b = row.precipitation;
+        const direction = hasPrecipitationValue(a) && hasPrecipitationValue(b) && Math.abs(a - b) >= 1
+            ? Math.sign(b - a) : 0;
+        // Require five matched, consecutive minutes in the same direction to
+        // ignore isolated model noise. An absent value is never zero.
+        count = direction === 0 ? 0 : (at - lastAt === 60 && lastDirection === direction ? count + 1 : 1);
+        if (count >= 5) return true;
+        lastAt = at;
+        lastDirection = direction;
+    }
+    return false;
+}
+
 // Compare advice inputs, not record IDs: harmless refreshes also create records.
 function adviceIsOutdated(basis, forecast) {
     const previous = basis.forecast.weather;
@@ -107,6 +162,7 @@ function adviceIsOutdated(basis, forecast) {
         (basis.startedAt < time * 1000 && time * 1000 <= received)
     );
     if (weatherAlerts(next).some(alert => crossed(alert.start) || crossed(alert.end))) return true;
+    if (nearTermPrecipitationChanged(previous, next, received)) return true;
     const delta = key => Number.isFinite(now[key]) && Number.isFinite(before[key])
         ? Math.abs(now[key] - before[key]) : 0;
     const wind = delta('wind_deg') % 360;

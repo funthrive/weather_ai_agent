@@ -654,6 +654,214 @@ def change_language(page, from_locale):
     page.wait_for_load_state("networkidle")
 
 
+
+PRECIP_EPOCH = 1893456000
+
+
+def advice_with_new_rain(page, f, locale, hold):
+    page.clock.set_fixed_time(PRECIP_EPOCH + 600)
+    f.conditions.update(
+        alerts=[],
+        current={"dt": PRECIP_EPOCH + 600, "temp": 20, "weather": [{"id": 800, "description": "Clear"}]},
+        hourly=[{"dt": PRECIP_EPOCH, "pop": 0.05, "weather": [{"id": 800}]}],
+    )
+    f.queue("weather", "A")
+    f.queue("place", "A")
+    choose(page, "A")
+    expect(page.locator("#weather-info")).to_contain_text("Clear")
+    button = page.locator("#get-advice-btn")
+    advice = page.locator("#advice-info")
+    when = page.locator("#advice-update-time")
+    changed = STRINGS[locale]["advice_changed"]
+    dry, wet = (
+        ("未来一小时无雨。", "未来一小时有雨，出门带伞。") if locale == "zh-CN" else
+        ("No rain in the next hour.", "Rain in the next hour; bring an umbrella.")
+    )
+
+    def answer(weather, baseline, force, language):
+        f.advice(weather, baseline, force, language)
+        return {"need_update": True, "advice": dry if weather["hourly"][0]["pop"] < 0.2 else wet}
+
+    with patch("app.get_ai_advice", answer):
+        first = f.queue("advice", "A", hold=hold)
+        button.click()
+        wait_started(page, first)
+        if not hold:
+            expect(advice).to_have_text(dry)
+        # Same current conditions, no alert change. Only the hourly outlook changes.
+        f.record_id = 102
+        f.conditions["hourly"] = [{"dt": PRECIP_EPOCH, "pop": 0.95, "rain": {"1h": 4}, "weather": [{"id": 501}]}]
+        f.queue("weather", "A")
+        if hold:
+            page.locator("#start-scheduler-btn").click()
+            page.evaluate("scheduledUpdate()")
+            expect(page.locator("#last-auto-update")).not_to_have_text("—")
+        else:
+            page.locator("#refresh-weather-btn").click()
+            expect(page.locator("#refresh-weather-btn")).to_be_enabled()
+        expect(page.locator("#weather-info")).to_contain_text("Clear")
+        expect(page.locator("#alerts-card")).to_be_hidden()
+        if hold:
+            first.release.set()
+            expect(button).to_be_enabled()
+        expect(advice).to_have_text(changed)
+        expect(when).to_have_text("—")
+        assert f.saved_advice == [(101, dry, "forced")]
+        assert page.evaluate("window.fixture.adviceIds") == [101]
+        retry = f.queue("advice", "A")
+        button.click()
+        expect(advice).to_have_text(wet)
+        assert retry.details["baseline"] is None
+        assert f.saved_advice[-1] == (102, wet, "forced")
+        # Clear the opposite stale claim when the same hour is now forecast dry.
+        f.conditions["hourly"] = [{"dt": PRECIP_EPOCH, "pop": 0.05, "weather": [{"id": 800}]}]
+        f.record_id = 103
+        f.queue("weather", "A")
+        page.locator("#refresh-weather-btn").click()
+        expect(advice).to_have_text(changed)
+        expect(when).to_have_text("—")
+        assert page.evaluate("window.fixture.adviceIds") == [101, 102]
+
+
+def late_advice_new_rain(page, f, locale):
+    advice_with_new_rain(page, f, locale, hold=True)
+
+
+def shown_advice_new_rain(page, f, locale):
+    advice_with_new_rain(page, f, locale, hold=False)
+
+
+
+def advice_near_term_no_false_changes(page, f, locale):
+    # Refresh across the hour: a rainy bucket falls out, an unpaired rainy bucket
+    # arrives at the far edge, and the same observed hour is still dry.
+    start = PRECIP_EPOCH + 3540
+    page.clock.set_fixed_time(start)
+    f.conditions.update(
+        alerts=[],
+        current={"dt": start, "temp": 20, "weather": [{"id": 800, "description": "Clear"}]},
+        hourly=[
+            {"dt": PRECIP_EPOCH, "pop": 0.92, "rain": {"1h": 4}},
+            {"dt": PRECIP_EPOCH + 3600, "pop": 0.1, "weather": [{"id": 800}]},
+            {"dt": PRECIP_EPOCH + 10800, "pop": 0.05},
+        ],
+        minutely=[
+            {"dt": start + 60 * i, "precipitation": 2 if i == 0 else 0} for i in range(60)
+        ],
+    )
+    f.queue("weather", "A")
+    f.queue("place", "A")
+    choose(page, "A")
+    expect(page.locator("#weather-info")).to_contain_text("Clear")
+    button = page.locator("#get-advice-btn")
+    weather = page.locator("#refresh-weather-btn")
+    advice = page.locator("#advice-info")
+    when = page.locator("#advice-update-time")
+    f.queue("advice", "A")
+    button.click()
+    expect(advice).to_have_text("Fixture A advice")
+    original = when.inner_text()
+    assert original != "—"
+
+    def refresh(hours, minutes):
+        if hours is None:
+            f.conditions.pop("hourly", None)
+        else:
+            f.conditions["hourly"] = hours
+        f.conditions["minutely"] = minutes
+        f.queue("weather", "A")
+        weather.click()
+        expect(weather).to_be_enabled()
+        expect(advice).to_have_text("Fixture A advice")
+        expect(when).to_have_text(original)
+        expect(page.locator("#advice-status")).to_be_empty()
+        assert page.evaluate("window.fixture.adviceIds") == [101]
+
+    f.record_id = 102
+    at = start + 120
+    page.clock.set_fixed_time(at)
+    f.conditions["current"]["dt"] = at
+    refresh(
+        [{"dt": PRECIP_EPOCH + 3600, "pop": 0.28, "weather": [{"id": 801}]},
+         {"dt": PRECIP_EPOCH + 7200, "pop": 0.95, "rain": {"1h": 6}},
+         {"dt": PRECIP_EPOCH + 10800, "pop": 0.95}],
+        [{"dt": at + i * 60, "precipitation": 2 if i in (5, 59) else 0.2} for i in range(60)],
+    )
+    # Missing data at a matched instant must not be taken to mean dry (or wet).
+    refresh([{"dt": PRECIP_EPOCH + 3600, "pop": None, "weather": []}],
+            [{"dt": at + i * 60} for i in range(8)])
+    refresh(None, None)
+    # A rapid alternation between missing and wet values is not a sustained change.
+    refresh(None, [{"dt": at + i * 60, "precipitation": 2 if i % 2 else None} for i in range(12)])
+
+
+def advice_near_term_minutely_change(page, f, locale):
+    at = PRECIP_EPOCH + 600
+    page.clock.set_fixed_time(at)
+    f.conditions.update(
+        alerts=[],
+        current={"dt": at, "temp": 20, "weather": [{"id": 800, "description": "Clear"}]},
+        minutely=[{"dt": at + 60 * i, "precipitation": 0} for i in range(8)],
+    )
+    f.queue("weather", "A")
+    f.queue("place", "A")
+    choose(page, "A")
+    expect(page.locator("#weather-info")).to_contain_text("Clear")
+    f.queue("advice", "A")
+    page.locator("#get-advice-btn").click()
+    expect(page.locator("#advice-info")).to_have_text("Fixture A advice")
+
+    f.record_id = 102
+    f.conditions["minutely"] = [{"dt": at + 60 * i, "precipitation": 3} for i in range(8)]
+    f.queue("weather", "A")
+    page.locator("#refresh-weather-btn").click()
+    expect(page.locator("#advice-info")).to_have_text(STRINGS[locale]["advice_changed"])
+    expect(page.locator("#advice-update-time")).to_have_text("—")
+    expect(page.locator("#alerts-card")).to_be_hidden()
+    assert page.evaluate("window.fixture.adviceIds") == [101]
+
+
+
+def advice_near_term_unknown_is_not_dry(page, f, locale):
+    at = PRECIP_EPOCH + 600
+    page.clock.set_fixed_time(at)
+    f.conditions.update(
+        alerts=[],
+        current={"dt": at, "temp": 20, "weather": [{"id": 800, "description": "Clear"}]},
+        hourly=[
+            {"dt": PRECIP_EPOCH, "pop": 0.95, "rain": {"1h": 4}, "weather": [{"id": 501}]},
+            {"dt": PRECIP_EPOCH + 3600},
+        ],
+        minutely=[{"dt": at + i * 60, "precipitation": 4 if i < 6 else None} for i in range(12)],
+    )
+    f.queue("weather", "A")
+    f.queue("place", "A")
+    choose(page, "A")
+    expect(page.locator("#weather-info")).to_contain_text("Clear")
+    f.queue("advice", "A")
+    page.locator("#get-advice-btn").click()
+    advice = page.locator("#advice-info")
+    expect(advice).to_have_text("Fixture A advice")
+    when = page.locator("#advice-update-time")
+    original = when.inner_text()
+    assert original != "—"
+    # In one window wet data disappear; in another they become available for
+    # the first time. Neither is evidence of a change from/to dry conditions.
+    f.record_id = 102
+    f.conditions["hourly"] = [
+        {"dt": PRECIP_EPOCH},
+        {"dt": PRECIP_EPOCH + 3600, "pop": 0.95, "rain": {"1h": 4}, "weather": [{"id": 501}]},
+    ]
+    f.conditions["minutely"] = [{"dt": at + i * 60, "precipitation": None if i < 6 else 4} for i in range(12)]
+    f.queue("weather", "A")
+    weather = page.locator("#refresh-weather-btn")
+    weather.click()
+    expect(weather).to_be_enabled()
+    expect(advice).to_have_text("Fixture A advice")
+    expect(when).to_have_text(original)
+    assert page.evaluate("window.fixture.adviceIds") == [101]
+
+
 def main(channel):
     os.environ.update(OWM_API_KEY="", DEEPSEEK_API_KEY="")
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -677,7 +885,9 @@ def main(channel):
                                  scheduled_switch, unsaved_weather, advice_recovery,
                                  advice_and_significant_weather, advice_and_equivalent_weather,
                                  late_advice_alert_boundary, advice_and_weather_outage,
-                                 advice_and_language_switch):
+                                 advice_and_language_switch, late_advice_new_rain, shown_advice_new_rain,
+                                 advice_near_term_no_false_changes, advice_near_term_minutely_change,
+                                 advice_near_term_unknown_is_not_dry):
                         f = Fixtures()
                         context = browser.new_context(locale=locale, service_workers="block",
                                                       viewport={"width": 320 if locale == "en" else 390, "height": 852})
